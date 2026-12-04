@@ -8,7 +8,12 @@ export interface Cs2OpponentContext {
   /** Public score from before the prediction round, when available. */
   score?: readonly [TeamScore, TeamScore];
   /** Completed rounds from this map, oldest first. */
-  completedRounds: readonly { roundNumber: number; winnerTeamId: Cs2TeamId }[];
+  completedRounds: readonly {
+    roundNumber: number;
+    winnerTeamId: Cs2TeamId;
+    /** Omitted when the round has no reliable weapon-kill baseline. */
+    weaponsWithKills?: readonly Cs2Weapon[];
+  }[];
 }
 
 const WEAPON_YES: Readonly<Record<Cs2Weapon, number>> = {
@@ -35,8 +40,19 @@ function teamWinChance({ question, score, completedRounds }: Cs2OpponentContext)
   return 0.5 + 0.15 * lead + 0.1 * form;
 }
 
+function weaponKillChance(weapon: Cs2Weapon, { question, completedRounds }: Cs2OpponentContext): number {
+  const pistol = isCs2PistolRound(question.roundNumber);
+  const prior = pistol && (weapon === "glock" || weapon === "usp_silencer") ? 0.85 : WEAPON_YES[weapon];
+  const recent = completedRounds.filter(({ roundNumber, weaponsWithKills }) =>
+    roundNumber < question.roundNumber && isCs2PistolRound(roundNumber) === pistol && weaponsWithKills !== undefined).slice(-8);
+  const hits = recent.filter(({ weaponsWithKills }) => weaponsWithKills?.includes(weapon)).length;
+  // Keep sparse observations from overwhelming the starting estimate.
+  const priorWeight = 8;
+  return (prior * priorWeight + hits) / (priorWeight + recent.length);
+}
+
 // Starting heuristics, not calibrated odds. All inputs are available before lock.
-function yesChance(context: Cs2OpponentContext): number {
+export function cs2OpponentYesChance(context: Cs2OpponentContext): number {
   const { question, score } = context;
   const { weapon, y } = question.params;
   switch (question.topic) {
@@ -44,9 +60,7 @@ function yesChance(context: Cs2OpponentContext): number {
     case "pistol_round":
       return teamWinChance(context);
     case "weapon_kill":
-      if (weapon === undefined) return 0.5;
-      if ((weapon === "glock" || weapon === "usp_silencer") && isCs2PistolRound(question.roundNumber)) return 0.85;
-      return WEAPON_YES[weapon];
+      return weapon === undefined ? 0.5 : weaponKillChance(weapon, context);
     case "team_ace":
       return 0.05;
     case "multikill":
@@ -69,7 +83,7 @@ export function decideCs2OpponentAnswer(
   context: Cs2OpponentContext,
   random: () => number,
 ): { answer: Answer; delayMs: number } {
-  const answer = random() < yesChance(context) ? "yes" : "no";
+  const answer = random() < cs2OpponentYesChance(context) ? "yes" : "no";
   const delayMs = 750 + Math.floor(random() * 2_251);
   return { answer, delayMs };
 }
