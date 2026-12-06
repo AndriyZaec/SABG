@@ -149,7 +149,7 @@ async function fetchArenaState(
   return (await fetchArenaSnapshot(program, arena, onchainArenaId)).state;
 }
 
-function deriveEntryPass(programId: PublicKey, arena: PublicKey, player: PublicKey): PublicKey {
+export function deriveEntryPass(programId: PublicKey, arena: PublicKey, player: PublicKey): PublicKey {
   const [entryPass] = PublicKey.findProgramAddressSync(
     [Buffer.from("entry"), arena.toBuffer(), player.toBuffer()],
     programId,

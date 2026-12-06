@@ -15,6 +15,7 @@ import { startScheduler, stopScheduler, type Scheduler } from "../scheduler/inde
 import { Cs2Autopilot, createCs2AutopilotDeps, registerCs2AutopilotJobs } from "./autopilot.js";
 import { cs2CatalogConfig } from "./catalog-config.js";
 import { cs2Config } from "./config/env.js";
+import { createDevnetOpponentEntry } from "./opponent-entry.js";
 
 const CS2_ENTRY_FEE_LAMPORTS = 100_000_000; // 0.1 SOL
 
@@ -60,6 +61,8 @@ async function main(): Promise<void> {
   try {
     await checkDatabaseConnection();
     await settingsRepository.bootstrapActiveCs2TournamentId(cs2CatalogConfig.tournamentIds);
+    const opponentSecret = process.env.CS2_OPPONENT_SECRET;
+    const opponentEntry = opponentSecret ? await createDevnetOpponentEntry(opponentSecret) : undefined;
     if (abortController.signal.aborted) return;
     gatewayServer = createGatewayServer({
       runtimeConfig: { gameSource: "catalog", sourceLabel: "CS2 SCHEDULE" },
@@ -73,6 +76,7 @@ async function main(): Promise<void> {
       writeQueue,
       entryFeeLamports: CS2_ENTRY_FEE_LAMPORTS,
       rawRecordingEnabled: cs2Config.rawRecordingEnabled,
+      ...(opponentEntry === undefined ? {} : { opponentEntry }),
       onArenaFinished: () => queueLeaderboardRecompute?.(),
     }));
     await listenHttpServer(gatewayServer.httpServer, cs2Config.gatewayPort, abortController.signal);

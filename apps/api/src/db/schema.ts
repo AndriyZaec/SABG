@@ -246,6 +246,18 @@ export const entryPasses = pgTable("entry_pass", {
   index("entry_pass_arena_id_idx").on(t.arenaId),
 ]);
 
+// Persist the signature before broadcast so a restarted process can reconcile a paid seat.
+export const cs2OpponentEntries = pgTable("cs2_opponent_entry", {
+  arenaId: uuid("arena_id").primaryKey().references(() => arenas.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  walletAddress: text("wallet_address").notNull(),
+  signature: text("signature").notNull().unique(),
+  entryFeeLamports: bigint("entry_fee_lamports", { mode: "number" }).notNull(),
+  txFeeLamports: bigint("tx_fee_lamports", { mode: "number" }),
+  entryRentLamports: bigint("entry_rent_lamports", { mode: "number" }),
+  ...timestamps,
+});
+
 export const predictionRounds = pgTable("prediction_round", {
   id: uuid("id").primaryKey().defaultRandom(),
   arenaId: uuid("arena_id")
