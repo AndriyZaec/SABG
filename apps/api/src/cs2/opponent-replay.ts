@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { Answer, Cs2GameSnapshot, Cs2MatchSignal, Cs2TeamIdentity, PredictionRound, Uuid } from "@arena/contracts";
+import type { Answer, Cs2MatchSignal, Cs2TeamIdentity, PredictionRound, Uuid } from "@arena/contracts";
 import { createInMemoryRuntimeStores } from "../gateway/stores/in-memory-stores.js";
 import { MatchSignalBus } from "../ingestion/event-bus.js";
 import { Cs2ArenaRuntime } from "./arena-runtime.js";
 import { decideCs2OpponentAnswer, type Cs2OpponentContext } from "./opponent-strategy.js";
 import type { Cs2QuestionProvider } from "./question-provider.js";
-import { completedRoundWeaponKills } from "./round-weapon-kills.js";
 
 const MATCH_ID: Uuid = "00000000-0000-4000-8000-000000000001";
 const ARENA_ID: Uuid = "00000000-0000-4000-8000-000000000002";
@@ -40,8 +39,6 @@ export function replayCs2Arena(signals: readonly Cs2MatchSignal[], options: Repl
     { teamId: teams[0].teamId, score: 0 }, { teamId: teams[1].teamId, score: 0 },
   ];
   let replayTime = Date.parse(openedAt);
-  let lastSnapshot: Cs2GameSnapshot | undefined;
-  let lock: { roundNumber: number; snapshot: Cs2GameSnapshot } | undefined;
   let pending: { roundId: Uuid; roundNumber: number; dueAt: number; answer: Answer; delayMs: number } | undefined;
 
   const runtime = new Cs2ArenaRuntime({
@@ -95,15 +92,7 @@ export function replayCs2Arena(signals: readonly Cs2MatchSignal[], options: Repl
   for (const signal of signals) {
     replayTime = Date.parse(signal.timestamp);
     submitDueAnswer(replayTime);
-    if (signal.kind === "cs2_snapshot") lastSnapshot = signal.snapshot;
-    if (signal.kind === "cs2_round_lock" && lastSnapshot !== undefined) {
-      lock = { roundNumber: signal.roundNumber, snapshot: lastSnapshot };
-    }
     if (signal.kind === "cs2_round_end") {
-      const weaponsWithKills = lock?.roundNumber === signal.roundNumber
-        ? completedRoundWeaponKills(lock.snapshot, signal.snapshot)
-        : undefined;
-      lock = undefined;
       const first = signal.snapshot.teams.find(({ teamId }) => teamId === score[0].teamId);
       const second = signal.snapshot.teams.find(({ teamId }) => teamId === score[1].teamId);
       if (first !== undefined && second !== undefined) {
@@ -113,7 +102,6 @@ export function replayCs2Arena(signals: readonly Cs2MatchSignal[], options: Repl
           completedRounds.push({
             roundNumber: signal.roundNumber,
             winnerTeamId: a === 1 ? first.teamId : second.teamId,
-            ...(weaponsWithKills === undefined ? {} : { weaponsWithKills }),
           });
         }
         score = [{ teamId: first.teamId, score: first.score }, { teamId: second.teamId, score: second.score }];
