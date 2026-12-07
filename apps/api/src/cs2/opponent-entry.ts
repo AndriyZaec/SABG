@@ -79,15 +79,32 @@ export async function reconcileCancelledOpponentEntry(arenaId: Uuid, onchainAren
   }
 }
 
-export async function createDevnetOpponentEntry(): Promise<Cs2OpponentEntry> {
+export function createDevnetOpponentEntry(): Cs2OpponentEntry {
   if (!onchainConfig.enabled) throw new Error("CS2 opponent entries require on-chain arenas");
   const connection = new Connection(onchainConfig.rpcUrl, "finalized");
-  if (await connection.getGenesisHash() !== DEVNET_GENESIS) throw new Error("CS2 opponent entries require Solana devnet");
+  let devnetVerified = false;
+  async function verifyDevnet(): Promise<void> {
+    if (devnetVerified) return;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const genesis = await Promise.race([
+        connection.getGenesisHash(),
+        new Promise<never>((_resolve, reject) => {
+          timeout = setTimeout(() => reject(new Error("Solana devnet verification timed out")), 3_000);
+        }),
+      ]);
+      if (genesis !== DEVNET_GENESIS) throw new Error("CS2 opponent entries require Solana devnet");
+      devnetVerified = true;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
   return {
     async fill(arena, count, humanWallets) {
       const { onchainArenaId } = arena;
       if (arena.status !== "lobby" || onchainArenaId === undefined || humanWallets.length === 0 ||
           arena.entryFeeLamports <= 0 || arena.entryFeeLamports > MAX_ENTRY_LAMPORTS) return;
+      await verifyDevnet();
       const previous = await listCs2OpponentEntries(arena.id);
       const key = readAutoplayerWrappingKey();
       try {

@@ -66,7 +66,7 @@ async function main(): Promise<void> {
     const wrappingKey = readAutoplayerWrappingKey();
     const enableAutoplayers = wrappingKey !== undefined && onchainConfig.enabled;
     wrappingKey?.fill(0);
-    const opponentEntry = enableAutoplayers ? await createDevnetOpponentEntry() : undefined;
+    const opponentEntry = enableAutoplayers ? createDevnetOpponentEntry() : undefined;
     if (abortController.signal.aborted) return;
     gatewayServer = createGatewayServer({
       runtimeConfig: { gameSource: "catalog", sourceLabel: "CS2 SCHEDULE" },
