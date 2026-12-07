@@ -3,12 +3,13 @@ import { MAX_AUTOPLAYERS_PER_ARENA } from "@arena/contracts";
 import type { AdminAutoplayersResponse, AdminMutationCommand, AutoplayerStats } from "@arena/contracts";
 import type { AdminSessionResponse } from "../shared/session.js";
 import { AdminApiError, mutateControl, readAutoplayers } from "./api.js";
+import { AutoplayerWithdrawalDialog } from "./AutoplayerWithdrawalDialog.js";
 
 const amount = new Intl.NumberFormat("en-US");
 const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
 
-function StatsRow({ wallet, stats, enabled, toggle, busy }: {
-  wallet?: string; stats?: AutoplayerStats; enabled?: boolean; toggle?: () => void; busy?: boolean;
+function StatsRow({ wallet, stats, enabled, toggle, withdraw, busy }: {
+  wallet?: string; stats?: AutoplayerStats; enabled?: boolean; toggle?: () => void; withdraw?: () => void; busy?: boolean;
 }) {
   return (
     <tr>
@@ -22,7 +23,8 @@ function StatsRow({ wallet, stats, enabled, toggle, busy }: {
       <td>{stats?.payoutPending ?? 0}</td>
       <td>{stats?.payoutBlocked ?? 0}</td>
       <td>{toggle && <button type="button" className="secondary-action" disabled={busy} onClick={toggle}
-        aria-label={`${enabled ? "Disable" : "Enable"} ${wallet}`}>{enabled ? "Disable" : "Enable"}</button>}</td>
+        aria-label={`${enabled ? "Disable" : "Enable"} ${wallet}`}>{enabled ? "Disable" : "Enable"}</button>}
+        {withdraw && <button type="button" className="secondary-action" onClick={withdraw}>Withdraw</button>}</td>
     </tr>
   );
 }
@@ -35,6 +37,7 @@ export function AutoplayersPage({ session, onSessionExpired }: { session: AdminS
   const [count, setCount] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
+  const [withdrawalWallet, setWithdrawalWallet] = useState<string>();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -123,6 +126,7 @@ export function AutoplayersPage({ session, onSessionExpired }: { session: AdminS
                   busy={loading || saving || (row.enabled === false && !data.canCreate)}
                   {...(row.enabled === undefined ? {} : {
                     toggle: () => void runCommand({ type: "autoplayers.enabled.set", walletAddress, enabled: !row.enabled }),
+                    ...(row.enabled ? {} : { withdraw: () => setWithdrawalWallet(walletAddress) }),
                   })} />)}
                 {wallets.size === 0 && <tr><td colSpan={10}>No Autoplayers yet.</td></tr>}
               </tbody>
@@ -136,6 +140,8 @@ export function AutoplayersPage({ session, onSessionExpired }: { session: AdminS
           )}
         </section>
       )}
+      {withdrawalWallet !== undefined && <AutoplayerWithdrawalDialog wallet={withdrawalWallet} session={session}
+        onSessionExpired={onSessionExpired} onClose={() => setWithdrawalWallet(undefined)} />}
     </section>
   );
 }

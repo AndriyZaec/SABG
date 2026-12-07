@@ -255,6 +255,19 @@ export const cs2Autoplayers = pgTable("cs2_autoplayer", {
   ...timestamps,
 });
 
+export const cs2AutoplayerWithdrawals = pgTable("cs2_autoplayer_withdrawal", {
+  id: uuid("id").primaryKey(),
+  walletAddress: text("wallet_address").notNull().references(() => cs2Autoplayers.walletAddress),
+  treasuryAddress: text("treasury_address").notNull(),
+  lamports: bigint("lamports", { mode: "number" }).notNull(),
+  feeLamports: bigint("fee_lamports", { mode: "number" }).notNull(),
+  signature: text("signature").notNull().unique(),
+  signedTransaction: text("signed_transaction").notNull(),
+  lastValidBlockHeight: bigint("last_valid_block_height", { mode: "number" }).notNull(),
+  status: text("status").$type<"pending" | "finalized" | "failed" | "expired">().notNull(),
+  ...timestamps,
+}, (t) => [uniqueIndex("cs2_autoplayer_pending_withdrawal_idx").on(t.walletAddress).where(sql`${t.status} = 'pending'`)]);
+
 export const cs2OpponentEntries = pgTable("cs2_opponent_entry", {
   arenaId: uuid("arena_id").notNull().references(() => arenas.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull().references(() => users.id),

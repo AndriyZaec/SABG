@@ -20,6 +20,7 @@ import { operatorAuditRepository, type AppendOperatorAudit } from "../db/reposit
 import { readAutoplayerStats } from "../cs2/opponent-stats.js";
 import { createAutoplayerWallet, openAutoplayerWallet, readAutoplayerWrappingKey } from "../cs2/autoplayer-vault.js";
 import { autoplayerRepository } from "../db/repositories/autoplayer.repository.js";
+import { autoplayersWithdrawalQuote, withdrawAutoplayer } from "../cs2/autoplayer-withdrawal.js";
 import { leaderboardRepository, type PrizeClaimView } from "../db/repositories/leaderboard.repository.js";
 import { operatorControlRepository } from "../db/repositories/operator-control.repository.js";
 import { endScope, recomputeScope } from "../leaderboard/recompute.js";
@@ -129,6 +130,8 @@ const targetIdFor = (command: AdminMutationCommand): string | undefined => {
     case "autoplayers.count.set":
       return CS2_AUTOPLAYERS_PER_ARENA_SETTING;
     case "autoplayers.enabled.set":
+    case "autoplayers.withdraw":
+    case "autoplayers.withdraw.retry":
       return command.walletAddress;
     case "autoplayers.create":
       return undefined;
@@ -244,6 +247,10 @@ export class OperatorControlService {
     const canCreate = key !== undefined;
     key?.fill(0);
     return { perArena, ...stats, registry, canCreate };
+  }
+
+  autoplayerWithdrawal(walletAddress: string, fresh: boolean) {
+    return autoplayersWithdrawalQuote(walletAddress, fresh);
   }
 
   async leaderboard(query?: string): Promise<AdminLeaderboardResponse> {
@@ -442,8 +449,20 @@ export class OperatorControlService {
             key.fill(0);
           }
         }
-        await autoplayerRepository.setEnabled(wallet.walletAddress, command.enabled);
+        if (!await autoplayerRepository.setEnabled(wallet.walletAddress, command.enabled)) {
+          return this.refused("Wait for the wallet’s pending withdrawal to finish");
+        }
         return { result: { status: "succeeded" }, details: { before: wallet.enabled, after: command.enabled } };
+      }
+      case "autoplayers.withdraw":
+      case "autoplayers.withdraw.retry": {
+        const withdrawal = await withdrawAutoplayer(command);
+        if (withdrawal.status === "blocked") return this.refused(withdrawal.reason);
+        if (withdrawal.status === "ready") throw new Error("Withdrawal was not prepared");
+        if (withdrawal.status === "failed" || withdrawal.status === "expired") {
+          return { result: { status: "refused", reason: `Withdrawal ${withdrawal.status}` }, details: { after: withdrawal.signature } };
+        }
+        return { result: { status: withdrawal.status === "finalized" ? "succeeded" : "requested" }, details: { after: withdrawal.signature } };
       }
       case "series.priority.set": {
         const current = await this.deps.findSeries(command.gridSeriesId);

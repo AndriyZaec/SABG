@@ -186,6 +186,11 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--yellow); outlin
 .autoplayer-table-note { margin: 0; padding: 12px 15px; color: var(--muted); font-size: 0.75rem; border-top: 1px solid var(--line); }
 .autoplayer-settings { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
 .autoplayer-settings input { width: 100%; }
+.autoplayer-table td > button + button { margin-left: 6px; }
+.autoplayer-withdrawal dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 14px; font-size: 0.8rem; }
+.autoplayer-withdrawal dt { color: var(--muted); }
+.autoplayer-withdrawal dd { margin: 0; overflow-wrap: anywhere; }
+.autoplayer-withdrawal .confirm-modal__actions { flex-wrap: wrap; }
 .catalog-table tbody tr:hover, .audit-table tbody tr:hover { background: var(--panel-raised); }
 .catalog-table tr:last-child td { border-bottom: 0; }
 .catalog-table td:first-child { min-width: 235px; }

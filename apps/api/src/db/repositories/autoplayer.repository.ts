@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, notExists, sql } from "drizzle-orm";
 import { db } from "../client.js";
-import { arenas, cs2Autoplayers } from "../schema.js";
+import { arenas, cs2Autoplayers, cs2AutoplayerWithdrawals } from "../schema.js";
 
 export const autoplayerRepository = {
   async reserve(arenaId: string, wallets: readonly string[], count: number) {
@@ -37,7 +37,18 @@ export const autoplayerRepository = {
   },
 
   async setEnabled(walletAddress: string, enabled: boolean) {
-    await db.update(cs2Autoplayers).set({ enabled, updatedAt: new Date() })
-      .where(eq(cs2Autoplayers.walletAddress, walletAddress));
+    return db.transaction(async (tx) => {
+      const [wallet] = await tx.select({ walletAddress: cs2Autoplayers.walletAddress }).from(cs2Autoplayers)
+        .where(eq(cs2Autoplayers.walletAddress, walletAddress)).for("update");
+      if (!wallet) return false;
+      if (enabled) {
+        const [pending] = await tx.select({ id: cs2AutoplayerWithdrawals.id }).from(cs2AutoplayerWithdrawals)
+          .where(and(eq(cs2AutoplayerWithdrawals.walletAddress, walletAddress), eq(cs2AutoplayerWithdrawals.status, "pending")));
+        if (pending) return false;
+      }
+      await tx.update(cs2Autoplayers).set({ enabled, updatedAt: new Date() })
+        .where(eq(cs2Autoplayers.walletAddress, walletAddress));
+      return true;
+    });
   },
 };

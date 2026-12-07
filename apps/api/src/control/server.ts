@@ -26,6 +26,9 @@ const MutationSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("autoplayers.count.set"), count: z.number().int().min(0).max(MAX_AUTOPLAYERS_PER_ARENA) }),
   z.object({ type: z.literal("autoplayers.create") }),
   z.object({ type: z.literal("autoplayers.enabled.set"), walletAddress: WalletSchema, enabled: z.boolean() }),
+  z.object({ type: z.literal("autoplayers.withdraw"), walletAddress: WalletSchema, quoteId: z.string().uuid(), treasuryAddress: WalletSchema,
+    lamports: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), feeLamports: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) }),
+  z.object({ type: z.literal("autoplayers.withdraw.retry"), walletAddress: WalletSchema, quoteId: z.string().uuid() }),
   z.object({ type: z.literal("series.priority.set"), gridSeriesId: GridIdSchema, priority: z.boolean() }),
   z.object({ type: z.literal("series.stream.set"), gridSeriesId: GridIdSchema, streamUrl: z.string().max(500).nullable() }),
   z.object({ type: z.literal("series.skip.request"), gridSeriesId: GridIdSchema }),
@@ -102,6 +105,14 @@ export function createOperatorControlServer(options: {
   });
   app.get("/autoplayers", async (_request, response) => {
     response.json(await options.service.autoplayers());
+  });
+  app.get("/autoplayers/:walletAddress/withdrawal", async (request, response) => {
+    const wallet = WalletSchema.safeParse(request.params.walletAddress);
+    if (!wallet.success) {
+      response.status(400).json({ error: "bad_request", message: "Wallet address is invalid" });
+      return;
+    }
+    response.json(await options.service.autoplayerWithdrawal(wallet.data, request.query.fresh === "true"));
   });
   app.get("/leaderboard", async (request, response) => {
     const query = LeaderboardQuerySchema.safeParse(request.query.q);

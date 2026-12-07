@@ -34,6 +34,8 @@ export type AdminMutationCommand =
   | { type: "autoplayers.count.set"; count: number }
   | { type: "autoplayers.create" }
   | { type: "autoplayers.enabled.set"; walletAddress: string; enabled: boolean }
+  | { type: "autoplayers.withdraw"; walletAddress: string; quoteId: Uuid; treasuryAddress: string; lamports: number; feeLamports: number }
+  | { type: "autoplayers.withdraw.retry"; walletAddress: string; quoteId: Uuid }
   | { type: "series.priority.set"; gridSeriesId: string; priority: boolean }
   | { type: "series.stream.set"; gridSeriesId: string; streamUrl: string | null }
   | { type: "series.skip.request"; gridSeriesId: string }
@@ -212,6 +214,11 @@ export interface AdminAutoplayersResponse {
   totals: AutoplayerStats;
   players: { walletAddress: string; stats: AutoplayerStats }[];
 }
+
+export type AdminAutoplayerWithdrawal =
+  | { status: "blocked"; reason: string }
+  | { status: "ready"; quoteId: Uuid; treasuryAddress: string; lamports: number; feeLamports: number }
+  | { status: "pending" | "finalized" | "failed" | "expired"; quoteId: Uuid; treasuryAddress: string; lamports: number; feeLamports: number; signature: string };
 
 export interface AdminLeaderboardResponse {
   scopes: AdminLeaderboardScope[];
