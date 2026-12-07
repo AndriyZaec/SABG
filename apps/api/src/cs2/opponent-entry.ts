@@ -122,7 +122,10 @@ export async function createDevnetOpponentEntry(): Promise<Cs2OpponentEntry> {
                 arenaId: arena.id, userId: user.id, walletAddress: address,
                 signature: bs58.encode(transaction.signature), entryFeeLamports: arena.entryFeeLamports,
               }).onConflictDoNothing().returning({ signature: cs2OpponentEntries.signature });
-              if (saved !== undefined) await connection.sendRawTransaction(transaction.serialize(), { maxRetries: 0 });
+              if (saved !== undefined) {
+                // Match buildBuyEntryTx's blockhash commitment; seating still waits for finality below.
+                await connection.sendRawTransaction(transaction.serialize(), { maxRetries: 0, preflightCommitment: "confirmed" });
+              }
             } catch (err) {
               logger.warn({ err, arenaId: arena.id, walletAddress: address }, "cs2: Autoplayer entry not acknowledged");
             }
