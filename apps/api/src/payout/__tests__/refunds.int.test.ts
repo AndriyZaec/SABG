@@ -8,9 +8,10 @@ dotenv.config();
 
 const RUN = Boolean(process.env["DATABASE_URL"]);
 
-const onchainMocks = vi.hoisted(() => ({ refundArenaEntryOnchain: vi.fn() }));
+const onchainMocks = vi.hoisted(() => ({ cancelArenaOnchain: vi.fn(), refundArenaEntryOnchain: vi.fn() }));
 vi.mock("../../onchain/index.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../onchain/index.js")>()),
+  cancelArenaOnchain: onchainMocks.cancelArenaOnchain,
   refundArenaEntryOnchain: onchainMocks.refundArenaEntryOnchain,
 }));
 
@@ -38,6 +39,7 @@ describe.skipIf(!RUN)("processPendingRefunds (integration, requires DATABASE_URL
   });
 
   beforeEach(() => {
+    onchainMocks.cancelArenaOnchain.mockReset().mockResolvedValue(42);
     onchainMocks.refundArenaEntryOnchain.mockReset();
     onchainMocks.refundArenaEntryOnchain.mockResolvedValue(undefined);
   });
@@ -108,6 +110,26 @@ describe.skipIf(!RUN)("processPendingRefunds (integration, requires DATABASE_URL
       passes.map((pass) => pass.walletAddress).sort(),
     );
     expect(await arenaRepository.findById(arenaId)).toMatchObject({ prizePoolLamports: 0, activePlayersCount: 0 });
+  });
+
+  it("resumes a persisted cancellation and refunds once Solana recovers, without a match runner", async () => {
+    const onchainArenaId = 902_000_000 + Math.floor(Math.random() * 1_000_000);
+    const { arenaId, passes } = await seedArena("lobby", onchainArenaId, 1);
+    await arenaRepository.requestCancellation(arenaId, "insufficient_players");
+    onchainMocks.cancelArenaOnchain.mockRejectedValueOnce(new Error("RPC unavailable"));
+
+    await processPendingRefunds();
+    expect(await arenaRepository.getCancellationIntent(arenaId)).toBe("insufficient_players");
+    expect(await passStatuses(arenaId)).toEqual(["paid"]);
+    expect(onchainCallsFor({ onchainArenaId })).toHaveLength(0);
+
+    await processPendingRefunds();
+    expect(await arenaRepository.findById(arenaId)).toMatchObject({
+      status: "cancelled", cancelledReason: "insufficient_players", prizePoolLamports: 0,
+    });
+    expect(await arenaRepository.getCancellationIntent(arenaId)).toBeUndefined();
+    expect(await passStatuses(arenaId)).toEqual(["refunded"]);
+    expect(onchainCallsFor({ onchainArenaId })).toEqual([[onchainArenaId, passes[0]!.walletAddress]]);
   });
 
   it("leaves lobby and live arenas alone", async () => {

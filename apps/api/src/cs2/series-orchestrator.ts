@@ -24,7 +24,8 @@ import { cancelArenaOnchain } from "../onchain/index.js";
 import { payoutService } from "../payout/index.js";
 import type { Arena, ArenaCancelledReason, Cs2GameSnapshot, Cs2Match, IsoDateTime, PredictionRound, Series, Uuid } from "@arena/contracts";
 import { Cs2ArenaRuntime, type Cs2ArenaPersistence, type Cs2ArenaPlayerResult } from "./arena-runtime.js";
-import { listCs2OpponentEntries, reconcileCancelledOpponentEntry, type Cs2OpponentEntry } from "./opponent-entry.js";
+import { finishArenaCancellation } from "./arena-cancellation.js";
+import { listCs2OpponentEntries, type Cs2OpponentEntry } from "./opponent-entry.js";
 import {
   initialCs2SeriesLifecycleState,
   processCs2SeriesPoll,
@@ -119,8 +120,9 @@ export class Cs2SeriesOrchestrator {
     if (intent !== undefined) {
       await this.resumeCancellation(matchIndex, intent);
       if (intent === "operator_skip") return;
-      arena = (await arenaRepository.findById(arena.id)) ?? arena;
     }
+    // A background worker may have cleared the intent by finishing the cancellation.
+    arena = (await arenaRepository.findById(arena.id)) ?? arena;
 
     const matchWasLive = arena.status === "live" || arena.status === "finished" || arena.cancelledReason === "insufficient_players";
     this.lifecycleState = {
@@ -151,6 +153,10 @@ export class Cs2SeriesOrchestrator {
       } else if (arena.cancelledReason === "series_decided") {
         await seriesRepository.setStatus(this.series.id, "decided");
         this.lifecycleState = { ...this.lifecycleState, decided: true };
+      } else if (arena.cancelledReason === "operator_skip") {
+        await seriesRepository.setStatus(this.series.id, "skipped");
+        await seriesRepository.clearSkipRequested(this.series.id);
+        this.lifecycleState = { ...this.lifecycleState, invalid: true };
       }
       // A forfeit leaves the series active: the next polls re-detect it and open the next arena.
       return;
@@ -594,19 +600,10 @@ export class Cs2SeriesOrchestrator {
     this.pendingCancellation = { matchIndex, reason };
     if (opened !== undefined) opened.detached = true;
     opened?.runtime.stopOpponent();
-    const reserved = await arenaRepository.findById(arenaId);
-    if (reserved === undefined) throw new Error(`Missing arena ${arenaId} after recording cancellation intent`);
-    if (reserved.onchainArenaId !== undefined) {
-      const cancellationSlot = await cancelArenaOnchain(reserved.onchainArenaId);
-      await reconcileCancelledOpponentEntry(arenaId, reserved.onchainArenaId, cancellationSlot);
-    }
-
-    const cancelled = await arenaRepository.cancelIfLobby(arenaId, reason);
+    const cancelled = await finishArenaCancellation(arenaId);
     if (cancelled === undefined) {
-      throw new Error(`Arena ${arenaId} changed state after its on-chain cancellation`);
+      throw new Error(`Cancellation is not complete for arena ${arenaId}`);
     }
-    if (opened !== undefined) opened.detached = true;
-    opened?.runtime.stopOpponent();
     if (reason === "insufficient_players") await this.trackCancelledMapScores(matchIndex);
 
     // Refunds are the scheduled refund job's. If a write below fails, setLiveIfOpen still keeps the arena from going live.

@@ -4,9 +4,29 @@ import { arenaRepository } from "../db/repositories/arena.repository.js";
 import { entryPassRepository } from "../db/repositories/entry-pass.repository.js";
 import { logger } from "../gateway/logger.js";
 import { refundArenaEntryOnchain } from "../onchain/index.js";
+import { finishArenaCancellation } from "../cs2/arena-cancellation.js";
+
+const CANCELLATION_BATCH_SIZE = 10;
+
+async function resumePendingCancellations(): Promise<void> {
+  const pending = await arenaRepository.listPendingCancellationIds(CANCELLATION_BATCH_SIZE);
+  for (const arenaId of pending) {
+    try {
+      const cancelled = await finishArenaCancellation(arenaId);
+      if (cancelled !== undefined) continue;
+    } catch (err) {
+      logger.error({ err, arenaId }, "refunds: cancellation recovery failed, retrying next run");
+    }
+    // Move busy or failing intents to the back so they don't starve newer arenas.
+    await arenaRepository.touchCancellationIntent(arenaId);
+  }
+}
 
 // Arenas with paid entries are cancelled only from lobby, so every paid pass gets its full entry back.
 export async function processPendingRefunds(): Promise<void> {
+  await resumePendingCancellations().catch((err: unknown) =>
+    logger.error({ err }, "refunds: could not scan or reschedule pending cancellations"),
+  );
   const pending = await entryPassRepository.listPaidInCancelledArenas();
   const failedArenaIds = new Set<Uuid>();
 

@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Arena, ArenaCancelledReason, ArenaMode, Uuid, WalletAddress } from "@arena/contracts";
 import { db } from "../client.js";
 import { arenas, entryPasses } from "../schema.js";
@@ -117,6 +117,18 @@ export const arenaRepository = {
       .where(and(eq(arenas.id, id), eq(arenas.status, "lobby")))
       .returning({ reason: arenas.cancellationIntent });
     return row?.reason ?? undefined;
+  },
+
+  async listPendingCancellationIds(limit: number): Promise<Uuid[]> {
+    const rows = await db.select({ id: arenas.id }).from(arenas)
+      .where(and(eq(arenas.status, "lobby"), isNotNull(arenas.cancellationIntent)))
+      .orderBy(asc(arenas.updatedAt), asc(arenas.id)).limit(limit);
+    return rows.map(({ id }) => id);
+  },
+
+  async touchCancellationIntent(id: Uuid): Promise<void> {
+    await db.update(arenas).set({ updatedAt: new Date() })
+      .where(and(eq(arenas.id, id), eq(arenas.status, "lobby"), isNotNull(arenas.cancellationIntent)));
   },
 
   async cancelIfLobby(id: Uuid, reason: ArenaCancelledReason): Promise<Arena | undefined> {
