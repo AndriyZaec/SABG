@@ -52,6 +52,8 @@ describe("operator control machine authentication", () => {
       setActiveTournamentId: vi.fn(),
       isAutopilotEnabled: vi.fn().mockResolvedValue(true),
       setAutopilotEnabled: vi.fn(),
+      getAutoplayersPerArena: vi.fn().mockResolvedValue(1),
+      setAutoplayersPerArena: vi.fn(),
       readRuntimeState: status,
       hasRunner: vi.fn().mockReturnValue(false),
       runWhileIdle: async (task) => ({ kind: "completed", value: await task() }),

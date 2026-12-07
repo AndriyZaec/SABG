@@ -129,7 +129,7 @@ function Shell({ session, onSignedOut }: { session: AdminSessionResponse; onSign
               <Route path="/catalog" element={<CatalogPage session={session} onSessionExpired={onSignedOut} control={control} />} />
               <Route path="/publish" element={<PublishPage session={session} onSessionExpired={onSignedOut} control={control} />} />
               <Route path="/leaderboard" element={<LeaderboardPage session={session} onSessionExpired={onSignedOut} />} />
-              <Route path="/autoplayers" element={<AutoplayersPage onSessionExpired={onSignedOut} />} />
+              <Route path="/autoplayers" element={<AutoplayersPage session={session} onSessionExpired={onSignedOut} />} />
               <Route path="/audit" element={<AuditPage onSessionExpired={onSignedOut} />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

@@ -47,6 +47,8 @@ function setup(overrides: Partial<OperatorControlDependencies> = {}) {
     setActiveTournamentId: vi.fn().mockResolvedValue(undefined),
     isAutopilotEnabled: vi.fn().mockResolvedValue(true),
     setAutopilotEnabled: vi.fn().mockResolvedValue(undefined),
+    getAutoplayersPerArena: vi.fn().mockResolvedValue(1),
+    setAutoplayersPerArena: vi.fn().mockResolvedValue(undefined),
     readRuntimeState: vi.fn().mockResolvedValue({ runningSeriesIds: [], unfinishedArenaCount: 0 }),
     hasRunner: vi.fn().mockReturnValue(false),
     runWhileIdle,

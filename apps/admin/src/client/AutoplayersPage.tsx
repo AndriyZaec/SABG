@@ -1,14 +1,19 @@
 import { useEffect, useState } from "react";
-import type { AdminAutoplayersResponse, AutoplayerStats } from "@arena/contracts";
-import { AdminApiError, readAutoplayers } from "./api.js";
+import { MAX_AUTOPLAYERS_PER_ARENA } from "@arena/contracts";
+import type { AdminAutoplayersResponse, AdminMutationCommand, AutoplayerStats } from "@arena/contracts";
+import type { AdminSessionResponse } from "../shared/session.js";
+import { AdminApiError, mutateControl, readAutoplayers } from "./api.js";
 
 const amount = new Intl.NumberFormat("en-US");
 const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
 
-function StatsRow({ wallet, stats }: { wallet?: string; stats: AutoplayerStats }) {
+function StatsRow({ wallet, stats, enabled, toggle, busy }: {
+  wallet?: string; stats?: AutoplayerStats; enabled?: boolean; toggle?: () => void; busy?: boolean;
+}) {
   return (
     <tr>
       <th scope="row">{wallet === undefined ? "Total" : <code title={wallet}>{wallet}</code>}</th>
+      <td>{enabled === undefined ? (wallet === undefined ? "—" : "Unmanaged") : enabled ? "Enabled" : "Disabled"}</td>
       <td>{stats?.confirmedEntries ?? 0}</td>
       <td>{stats?.completed ?? 0}</td>
       <td>{stats?.wins ?? 0} / {stats?.ties ?? 0} / {stats?.losses ?? 0}</td>
@@ -16,15 +21,20 @@ function StatsRow({ wallet, stats }: { wallet?: string; stats: AutoplayerStats }
       <td>{amount.format(BigInt(stats?.funds.netAfterRent ?? "0"))}</td>
       <td>{stats?.payoutPending ?? 0}</td>
       <td>{stats?.payoutBlocked ?? 0}</td>
+      <td>{toggle && <button type="button" className="secondary-action" disabled={busy} onClick={toggle}
+        aria-label={`${enabled ? "Disable" : "Enable"} ${wallet}`}>{enabled ? "Disable" : "Enable"}</button>}</td>
     </tr>
   );
 }
 
-export function AutoplayersPage({ onSessionExpired }: { onSessionExpired: () => void }) {
+export function AutoplayersPage({ session, onSessionExpired }: { session: AdminSessionResponse; onSessionExpired: () => void }) {
   const [data, setData] = useState<AdminAutoplayersResponse>();
   const [request, setRequest] = useState(0);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [count, setCount] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string>();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -33,6 +43,7 @@ export function AutoplayersPage({ onSessionExpired }: { onSessionExpired: () => 
     void readAutoplayers(controller.signal).then((value) => {
       if (!controller.signal.aborted) {
         setData(value);
+        setCount(String(value.perArena));
       }
     }).catch((err: unknown) => {
       if (controller.signal.aborted) return;
@@ -44,29 +55,76 @@ export function AutoplayersPage({ onSessionExpired }: { onSessionExpired: () => 
     return () => controller.abort();
   }, [request, onSessionExpired]);
 
+  async function runCommand(command: AdminMutationCommand) {
+    setSaving(true);
+    setSaveError(undefined);
+    try {
+      const { result } = await mutateControl(session, command);
+      if (result.status === "refused") setSaveError(result.reason);
+      else setRequest((current) => current + 1);
+    } catch (err) {
+      if (err instanceof AdminApiError && err.status === 401) onSessionExpired();
+      else setSaveError("Could not update Autoplayers.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function saveCount() {
+    const value = Number(count);
+    if (count === "" || !Number.isInteger(value) || value < 0 || value > MAX_AUTOPLAYERS_PER_ARENA) return;
+    void runCommand({ type: "autoplayers.count.set", count: value });
+  }
+
+  const wallets = new Map<string, { stats?: AutoplayerStats; enabled?: boolean }>();
+  for (const { walletAddress, enabled } of data?.registry ?? []) wallets.set(walletAddress, { enabled });
+  for (const { walletAddress, stats } of data?.players ?? []) wallets.set(walletAddress, { ...wallets.get(walletAddress), stats });
+
   return (
     <section className="page" aria-busy={loading}>
       <header className="page__header">
         <h1>Autoplayers</h1>
-        <button className="secondary-action" type="button" disabled={loading} onClick={() => setRequest((value) => value + 1)}>
-          {loading ? "Loading…" : "Refresh"}
-        </button>
+        <div className="autoplayer-settings">
+          <button className="secondary-action" type="button" disabled={loading || saving} onClick={() => setRequest((value) => value + 1)}>
+            {loading ? "Loading…" : "Refresh"}
+          </button>
+          <button className="primary-action" type="button" disabled={loading || saving || !data?.canCreate}
+            title={data?.canCreate === false ? "Key storage is not configured" : undefined}
+            onClick={() => void runCommand({ type: "autoplayers.create" })}>Create autoplayer</button>
+        </div>
       </header>
       {failed && <p className="status-alert" role="alert">Could not load Autoplayer analytics. Refresh to retry.</p>}
+      {data !== undefined && (
+        <form className="autoplayer-settings" onSubmit={(event) => { event.preventDefault(); void saveCount(); }}>
+          <label className="field">Autoplayers per arena
+            <input type="number" required min={0} max={MAX_AUTOPLAYERS_PER_ARENA} step={1} value={count}
+              disabled={loading || saving} onChange={(event) => setCount(event.target.value)} />
+          </label>
+          <button className="secondary-action" type="submit" disabled={loading || saving || count === String(data.perArena)}>
+            {saving ? "Saving…" : "Save"}
+          </button>
+        </form>
+      )}
+      {saveError !== undefined && <p className="status-alert" role="alert">{saveError}</p>}
       {data !== undefined && (
         <section className="catalog-table-section" aria-label="Performance">
           <div className="catalog-table-wrap" role="region" aria-label="Autoplayer performance table" tabIndex={0}>
             <table className="catalog-table autoplayer-table">
               <thead><tr>
-                <th scope="col">Wallet</th><th scope="col">Entries</th><th scope="col">Games</th>
+                <th scope="col">Wallet</th><th scope="col">Status</th><th scope="col">Entries</th><th scope="col">Games</th>
                 <th scope="col">Wins / Ties / Losses</th><th scope="col">Win rate</th>
                 <th scope="col" title="Confirmed payouts and refunds minus entries, known fees and entry-pass rent">Net (lamports)</th>
                 <th scope="col">Payouts pending</th><th scope="col">Payouts blocked</th>
+                <th scope="col">Actions</th>
               </tr></thead>
               <tbody>
                 <StatsRow stats={data.totals} />
-                {data.players.map(({ walletAddress, stats }) => <StatsRow key={walletAddress} wallet={walletAddress} stats={stats} />)}
-                {data.players.length === 0 && <tr><td colSpan={8}>No Autoplayer entries yet.</td></tr>}
+                {Array.from(wallets, ([walletAddress, row]) => <StatsRow key={walletAddress} wallet={walletAddress} {...row}
+                  busy={loading || saving || (row.enabled === false && !data.canCreate)}
+                  {...(row.enabled === undefined ? {} : {
+                    toggle: () => void runCommand({ type: "autoplayers.enabled.set", walletAddress, enabled: !row.enabled }),
+                  })} />)}
+                {wallets.size === 0 && <tr><td colSpan={10}>No Autoplayers yet.</td></tr>}
               </tbody>
             </table>
           </div>

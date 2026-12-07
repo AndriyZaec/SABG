@@ -13,6 +13,9 @@ const EMPTY_FILTERS: AuditFilters = { actorId: "", from: "", to: "" };
 
 const ACTION_LABELS: Record<OperatorAuditEntry["action"], string> = {
   "autopilot.set": "Autopilot",
+  "autoplayers.count.set": "Autoplayers per arena",
+  "autoplayers.create": "Create Autoplayer",
+  "autoplayers.enabled.set": "Autoplayer status",
   "series.priority.set": "Series priority",
   "series.stream.set": "Series stream",
   "series.skip.request": "Series skip",

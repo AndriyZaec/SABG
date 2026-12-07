@@ -3,11 +3,12 @@ import { createServer, type Server as HttpServer } from "node:http";
 import type { NextFunction, Request, Response } from "express";
 import express from "express";
 import { z } from "zod";
-import { LEADERBOARD_MARK_ACTIONS } from "@arena/contracts";
+import { LEADERBOARD_MARK_ACTIONS, MAX_AUTOPLAYERS_PER_ARENA } from "@arena/contracts";
 import { logger } from "../gateway/logger.js";
 import type { OperatorControlService, OperatorIdentity } from "./service.js";
 
 const GridIdSchema = z.string().trim().min(1).max(200).regex(/^[A-Za-z0-9._:-]+$/u);
+const WalletSchema = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/u);
 const ScopeNameSchema = z.string().trim().min(1).max(80);
 // Blank means no search.
 const LeaderboardQuerySchema = z.string().trim().max(80).optional();
@@ -22,6 +23,9 @@ const PrizeImageUrlSchema = z
   .transform((value) => new URL(value).href);
 const MutationSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("autopilot.set"), enabled: z.boolean() }),
+  z.object({ type: z.literal("autoplayers.count.set"), count: z.number().int().min(0).max(MAX_AUTOPLAYERS_PER_ARENA) }),
+  z.object({ type: z.literal("autoplayers.create") }),
+  z.object({ type: z.literal("autoplayers.enabled.set"), walletAddress: WalletSchema, enabled: z.boolean() }),
   z.object({ type: z.literal("series.priority.set"), gridSeriesId: GridIdSchema, priority: z.boolean() }),
   z.object({ type: z.literal("series.stream.set"), gridSeriesId: GridIdSchema, streamUrl: z.string().max(500).nullable() }),
   z.object({ type: z.literal("series.skip.request"), gridSeriesId: GridIdSchema }),

@@ -18,12 +18,15 @@ import { tryAcquireOperatorMutationLock, type ReleaseDatabaseLock } from "../db/
 import { cs2CatalogRepository } from "../db/repositories/cs2-catalog.repository.js";
 import { operatorAuditRepository, type AppendOperatorAudit } from "../db/repositories/operator-audit.repository.js";
 import { readAutoplayerStats } from "../cs2/opponent-stats.js";
+import { createAutoplayerWallet, openAutoplayerWallet, readAutoplayerWrappingKey } from "../cs2/autoplayer-vault.js";
+import { autoplayerRepository } from "../db/repositories/autoplayer.repository.js";
 import { leaderboardRepository, type PrizeClaimView } from "../db/repositories/leaderboard.repository.js";
 import { operatorControlRepository } from "../db/repositories/operator-control.repository.js";
 import { endScope, recomputeScope } from "../leaderboard/recompute.js";
 import { assignPrizePlaces } from "../leaderboard/player-ranking.js";
 import {
   CS2_AUTOPILOT_SETTING,
+  CS2_AUTOPLAYERS_PER_ARENA_SETTING,
   settingsRepository,
 } from "../db/repositories/settings.repository.js";
 
@@ -75,6 +78,8 @@ export interface OperatorControlDependencies {
   setActiveTournamentId(gridTournamentId: string): Promise<void>;
   isAutopilotEnabled(): Promise<boolean>;
   setAutopilotEnabled(enabled: boolean): Promise<void>;
+  getAutoplayersPerArena(): Promise<number>;
+  setAutoplayersPerArena(count: number): Promise<void>;
   readRuntimeState(): Promise<{ runningSeriesIds: string[]; unfinishedArenaCount: number }>;
   hasRunner(): boolean;
   runWhileIdle<T>(task: () => Promise<T>): Promise<{ kind: "busy" } | { kind: "completed"; value: T }>;
@@ -121,6 +126,12 @@ const targetIdFor = (command: AdminMutationCommand): string | undefined => {
   switch (command.type) {
     case "autopilot.set":
       return CS2_AUTOPILOT_SETTING;
+    case "autoplayers.count.set":
+      return CS2_AUTOPLAYERS_PER_ARENA_SETTING;
+    case "autoplayers.enabled.set":
+      return command.walletAddress;
+    case "autoplayers.create":
+      return undefined;
     case "tournament.publish":
       return command.gridTournamentId;
     case "series.priority.set":
@@ -160,6 +171,8 @@ function createDefaultDependencies(
     setActiveTournamentId: (id) => settingsRepository.setActiveCs2TournamentId(id),
     isAutopilotEnabled: () => settingsRepository.isEnabled(CS2_AUTOPILOT_SETTING),
     setAutopilotEnabled: (enabled) => settingsRepository.setEnabled(CS2_AUTOPILOT_SETTING, enabled),
+    getAutoplayersPerArena: () => settingsRepository.getCs2AutoplayersPerArena(),
+    setAutoplayersPerArena: (count) => settingsRepository.setCs2AutoplayersPerArena(count),
     readRuntimeState: () => operatorControlRepository.readRuntimeState(),
     hasRunner,
     runWhileIdle,
@@ -225,8 +238,12 @@ export class OperatorControlService {
     return { ...(activeTournamentId !== undefined ? { activeTournamentId } : {}), series };
   }
 
-  autoplayers() {
-    return readAutoplayerStats();
+  async autoplayers() {
+    const [perArena, stats, registry] = await Promise.all([this.deps.getAutoplayersPerArena(), readAutoplayerStats(), autoplayerRepository.list()]);
+    const key = readAutoplayerWrappingKey();
+    const canCreate = key !== undefined;
+    key?.fill(0);
+    return { perArena, ...stats, registry, canCreate };
   }
 
   async leaderboard(query?: string): Promise<AdminLeaderboardResponse> {
@@ -394,6 +411,39 @@ export class OperatorControlService {
         const before = await this.deps.isAutopilotEnabled();
         await this.deps.setAutopilotEnabled(command.enabled);
         return { result: { status: "succeeded" }, details: { before, after: command.enabled } };
+      }
+      case "autoplayers.count.set": {
+        const before = await this.deps.getAutoplayersPerArena();
+        await this.deps.setAutoplayersPerArena(command.count);
+        return { result: { status: "succeeded" }, details: { before, after: command.count } };
+      }
+      case "autoplayers.create": {
+        const key = readAutoplayerWrappingKey();
+        if (key === undefined) return this.refused("Autoplayer key storage is not configured");
+        try {
+          const wallet = createAutoplayerWallet(key);
+          await autoplayerRepository.create(wallet);
+          return { result: { status: "succeeded" }, details: { after: wallet.walletAddress } };
+        } finally {
+          key.fill(0);
+        }
+      }
+      case "autoplayers.enabled.set": {
+        const wallet = await autoplayerRepository.find(command.walletAddress);
+        if (wallet === undefined) return this.refused("Autoplayer not found");
+        if (command.enabled) {
+          const key = readAutoplayerWrappingKey();
+          if (key === undefined) return this.refused("Autoplayer key storage is not configured");
+          try {
+            openAutoplayerWallet(wallet.walletAddress, wallet.sealedSeed, key);
+          } catch {
+            return this.refused("Autoplayer key cannot be opened");
+          } finally {
+            key.fill(0);
+          }
+        }
+        await autoplayerRepository.setEnabled(wallet.walletAddress, command.enabled);
+        return { result: { status: "succeeded" }, details: { before: wallet.enabled, after: command.enabled } };
       }
       case "series.priority.set": {
         const current = await this.deps.findSeries(command.gridSeriesId);

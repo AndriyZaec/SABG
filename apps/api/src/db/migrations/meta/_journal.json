@@ -232,6 +232,13 @@
       "when": 1796648836394,
       "tag": "0032_cs2_opponent_entry",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796652362215,
+      "tag": "0033_cs2_autoplayer_registry",
+      "breakpoints": true
     }
   ]
 }

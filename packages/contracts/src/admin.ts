@@ -27,8 +27,13 @@ export interface AdminCatalogResponse {
   series: AdminCatalogSeries[];
 }
 
+export const MAX_AUTOPLAYERS_PER_ARENA = 20;
+
 export type AdminMutationCommand =
   | { type: "autopilot.set"; enabled: boolean }
+  | { type: "autoplayers.count.set"; count: number }
+  | { type: "autoplayers.create" }
+  | { type: "autoplayers.enabled.set"; walletAddress: string; enabled: boolean }
   | { type: "series.priority.set"; gridSeriesId: string; priority: boolean }
   | { type: "series.stream.set"; gridSeriesId: string; streamUrl: string | null }
   | { type: "series.skip.request"; gridSeriesId: string }
@@ -201,6 +206,9 @@ export interface AutoplayerStats {
 }
 
 export interface AdminAutoplayersResponse {
+  perArena: number;
+  canCreate: boolean;
+  registry: { walletAddress: string; enabled: boolean }[];
   totals: AutoplayerStats;
   players: { walletAddress: string; stats: AutoplayerStats }[];
 }
