@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
+  AdminAutoplayersResponse,
   AdminCatalogResponse,
   AdminControlStatus,
   AdminLeaderboardResponse,
@@ -28,6 +29,7 @@ export interface AuditFilters {
 }
 
 export interface AdminControlClient {
+  autoplayers(): Promise<ControlResponse<AdminAutoplayersResponse>>;
   status(): Promise<ControlResponse<AdminControlStatus>>;
   catalog(): Promise<ControlResponse<AdminCatalogResponse>>;
   leaderboard(query?: string): Promise<ControlResponse<AdminLeaderboardResponse>>;
@@ -66,6 +68,7 @@ export function createLiveControlClient(options: {
 
   return {
     status: () => send("/status"),
+    autoplayers: () => send("/autoplayers"),
     catalog: () => send("/catalog"),
     leaderboard: (query) => send(query === undefined ? "/leaderboard" : `/leaderboard?${new URLSearchParams({ q: query }).toString()}`),
     discovery: () => send("/discovery"),

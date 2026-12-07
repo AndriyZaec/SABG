@@ -1,4 +1,5 @@
 import type {
+  AdminAutoplayersResponse,
   AdminCatalogResponse,
   AdminControlStatus,
   AdminLeaderboardResponse,
@@ -52,6 +53,12 @@ export async function readLeaderboard(query?: string): Promise<AdminLeaderboardR
   const response = await fetch(`/api/control/leaderboard${suffix}`, { headers: { accept: "application/json" } });
   if (!response.ok) throw new AdminApiError("Leaderboard is unavailable", response.status);
   return response.json() as Promise<AdminLeaderboardResponse>;
+}
+
+export async function readAutoplayers(signal: AbortSignal): Promise<AdminAutoplayersResponse> {
+  const response = await fetch("/api/control/autoplayers", { headers: { accept: "application/json" }, signal });
+  if (!response.ok) throw new AdminApiError("Autoplayer analytics are unavailable", response.status);
+  return response.json() as Promise<AdminAutoplayersResponse>;
 }
 
 export async function inspectGridSeries(gridSeriesId: string): Promise<Cs2OperatorDiscoveryPayload> {

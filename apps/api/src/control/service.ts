@@ -17,6 +17,7 @@ import { GridCentralDataClient } from "../cs2/central-data-client.js";
 import { tryAcquireOperatorMutationLock, type ReleaseDatabaseLock } from "../db/client.js";
 import { cs2CatalogRepository } from "../db/repositories/cs2-catalog.repository.js";
 import { operatorAuditRepository, type AppendOperatorAudit } from "../db/repositories/operator-audit.repository.js";
+import { readAutoplayerStats } from "../cs2/opponent-stats.js";
 import { leaderboardRepository, type PrizeClaimView } from "../db/repositories/leaderboard.repository.js";
 import { operatorControlRepository } from "../db/repositories/operator-control.repository.js";
 import { endScope, recomputeScope } from "../leaderboard/recompute.js";
@@ -222,6 +223,10 @@ export class OperatorControlService {
       this.deps.listCatalog(this.deps.getRunningSeriesId()),
     ]);
     return { ...(activeTournamentId !== undefined ? { activeTournamentId } : {}), series };
+  }
+
+  autoplayers() {
+    return readAutoplayerStats();
   }
 
   async leaderboard(query?: string): Promise<AdminLeaderboardResponse> {

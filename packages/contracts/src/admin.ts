@@ -175,6 +175,36 @@ export interface AdminLeaderboardMarkDraft {
   updatedAt: IsoDateTime;
 }
 
+export interface AutoplayerStats {
+  recordedAttempts: number;
+  confirmedEntries: number;
+  cancelled: number;
+  completed: number;
+  wins: number;
+  ties: number;
+  losses: number;
+  unclassifiedFinished: number;
+  winRate: number | null;
+  payoutPending: number;
+  payoutBlocked: number;
+  unknownEntryFees: number;
+  funds: {
+    unit: "lamports";
+    entered: string;
+    refunded: string;
+    paid: string;
+    transactionFees: string;
+    entryRent: string;
+    netBeforeRent: string;
+    netAfterRent: string;
+  };
+}
+
+export interface AdminAutoplayersResponse {
+  totals: AutoplayerStats;
+  players: { walletAddress: string; stats: AutoplayerStats }[];
+}
+
 export interface AdminLeaderboardResponse {
   scopes: AdminLeaderboardScope[];
   competitions: AdminLeaderboardCompetition[];

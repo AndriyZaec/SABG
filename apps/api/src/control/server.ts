@@ -96,6 +96,9 @@ export function createOperatorControlServer(options: {
   app.get("/catalog", async (_request, response) => {
     response.json(await options.service.catalog());
   });
+  app.get("/autoplayers", async (_request, response) => {
+    response.json(await options.service.autoplayers());
+  });
   app.get("/leaderboard", async (request, response) => {
     const query = LeaderboardQuerySchema.safeParse(request.query.q);
     if (!query.success) {
