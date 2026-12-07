@@ -601,6 +601,48 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     }
   });
 
+  it.each([0, 1, 2])("funds the solo seat only (%s humans)", async (humans) => {
+    const at = clockFrom(new Date(Date.now() + 95 * 60 * MIN).toISOString());
+    const series = await seriesRepository.upsertByGridSeriesId(`int-test-${randomUUID()}`, {
+      format: 3, scheduledStartTime: new Date(at(0)),
+    });
+    seriesIds.push(series.id);
+    const teams = await synchronizeTestTeams(series.id);
+    const writeQueue = new WriteQueue();
+    const walletAddress = `opponent-test-${randomUUID()}`;
+    const opponent = await userRepository.upsertByWallet(walletAddress, "Test opponent");
+    userIds.push(opponent.id);
+    const buy = vi.fn(async ({ id }: { id: string }) => {
+      const signature = `int-test-tx-${randomUUID()}`;
+      await entryPassRepository.create({
+        arenaId: id, userId: opponent.id, walletAddress, amountLamports: 1000, txSignature: signature,
+      });
+      return { userId: opponent.id, username: opponent.username, joinedAt: at(0) };
+    });
+    let runtime: Cs2ArenaRuntime | undefined;
+    const orchestrator = await Cs2SeriesOrchestrator.create(series, {
+      writeQueue, entryFeeLamports: 1000, opponentEntry: { walletAddress, buy },
+      onArenaOpened: (_arenaId, current) => { runtime = current; },
+    });
+    try {
+      await orchestrator.poll(snapshot(teams, {}), at(-10));
+      const match = (await matchRepository.listBySeriesId(series.id))[0]!;
+      matchIds.push(match.id);
+      const arena = (await arenaRepository.findByMatchId(match.id))!;
+      arenaIds.push(arena.id);
+      for (let i = 0; i < humans; i++) await addPaidPass(arena.id);
+      await orchestrator.poll(snapshot(teams, { hasLiveGame: true }), at(0));
+
+      expect(buy).toHaveBeenCalledTimes(humans === 1 ? 1 : 0);
+      expect((await arenaRepository.findById(arena.id))?.status).toBe(humans === 0 ? "cancelled" : "live");
+      expect(runtime?.statusFor(opponent.id)).toBe(humans === 1 ? "active" : undefined);
+      expect(await entryPassRepository.listByArenaId(arena.id)).toHaveLength(humans === 1 ? 2 : humans);
+    } finally {
+      orchestrator.stopOpponents();
+      await writeQueue.drain();
+    }
+  });
+
   it("starts when an already accepted submission supplies the second paid entry", async () => {
     const { series, orchestrator, writeQueue, arena1, matchTeamIds, at } = await openArenaOne(87);
     const match = (await matchRepository.listBySeriesId(series.id))[0]!;
