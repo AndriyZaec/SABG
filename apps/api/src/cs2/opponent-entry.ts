@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import bs58 from "bs58";
 import { Connection, PublicKey, Transaction } from "@solana/web3.js";
-import { BN } from "@coral-xyz/anchor";
+import anchor from "@coral-xyz/anchor";
 import type { Arena, Uuid } from "@arena/contracts";
 import { db } from "../db/client.js";
 import type { DatabaseTransaction } from "../db/client.js";
@@ -77,7 +77,7 @@ export async function reconcileCancelledOpponentEntry(arenaId: Uuid, onchainAren
   if (attempts.length === 0) return;
   const connection = new Connection(onchainConfig.rpcUrl, "finalized");
   const { program } = buildProgram();
-  const { arena } = deriveArenaPdas(program.programId, new BN(onchainArenaId));
+  const { arena } = deriveArenaPdas(program.programId, new anchor.BN(onchainArenaId));
   for (const attempt of attempts) {
     const player = new PublicKey(attempt.walletAddress);
     const pass = deriveEntryPass(program.programId, arena, player);
@@ -85,9 +85,9 @@ export async function reconcileCancelledOpponentEntry(arenaId: Uuid, onchainAren
     if (account === null) continue;
     if (!account.owner.equals(program.programId)) throw new Error(`Unexpected EntryPass owner: ${pass.toBase58()}`);
     const entry = program.coder.accounts.decode("entryPass", account.data) as {
-      arena: PublicKey; player: PublicKey; amountLamports: BN; refunded: boolean;
+      arena: PublicKey; player: PublicKey; amountLamports: anchor.BN; refunded: boolean;
     };
-    if (!entry.arena.equals(arena) || !entry.player.equals(player) || !entry.amountLamports.eq(new BN(attempt.entryFeeLamports))) {
+    if (!entry.arena.equals(arena) || !entry.player.equals(player) || !entry.amountLamports.eq(new anchor.BN(attempt.entryFeeLamports))) {
       throw new Error(`EntryPass does not match CS2 opponent entry ${attempt.signature}`);
     }
     // A finalized program-owned pass proves the payment; fee and rent may be unavailable.

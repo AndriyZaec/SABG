@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Arena } from "@arena/contracts";
 import { Connection, Keypair } from "@solana/web3.js";
-import { BN } from "@coral-xyz/anchor";
+import anchor from "@coral-xyz/anchor";
 
 dotenv.config();
 
@@ -141,11 +141,11 @@ describe.skipIf(!RUN)("processPendingRefunds (integration, requires DATABASE_URL
     const { tryAcquireArenaCancellationLock } = await import("../../db/client.js");
     const programId = Keypair.generate().publicKey;
     const player = Keypair.generate().publicKey;
-    const { arena } = authority.deriveArenaPdas(programId, new BN(onchainArenaId));
+    const { arena } = authority.deriveArenaPdas(programId, new anchor.BN(onchainArenaId));
     const opponent = await userRepository.upsertByWallet(player.toBase58(), "Autoplayer");
     userIds.push(opponent.id);
     const pass = authority.deriveEntryPass(programId, arena, player);
-    const decode = vi.fn().mockReturnValue({ arena, player, amountLamports: new BN(1_000), refunded: false });
+    const decode = vi.fn().mockReturnValue({ arena, player, amountLamports: new anchor.BN(1_000), refunded: false });
     const program = vi.spyOn(authority, "buildProgram").mockReturnValue({
       program: { programId, coder: { accounts: { decode } } },
     } as unknown as ReturnType<typeof authority.buildProgram>);
