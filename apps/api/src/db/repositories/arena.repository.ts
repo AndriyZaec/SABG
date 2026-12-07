@@ -1,11 +1,15 @@
-import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Arena, ArenaCancelledReason, ArenaMode, Uuid, WalletAddress } from "@arena/contracts";
 import { db } from "../client.js";
-import { arenas, entryPasses } from "../schema.js";
+import { arenas, cs2OpponentEntries, entryPasses } from "../schema.js";
 import { arenaRowToEntity } from "../mappers.js";
 import { maybeProvisionArena } from "../../onchain/index.js";
 
 const PLACEHOLDER_ESCROW: WalletAddress = "ArEnAEscrowPDA11111111111111111111111111";
+const abandonedOpponentPayment = (before: Date) => sql`(
+  select max(${cs2OpponentEntries.createdAt}) from ${cs2OpponentEntries}
+  where ${cs2OpponentEntries.arenaId} = ${arenas.id}
+) < ${before.toISOString()}::timestamptz`;
 
 export const arenaRepository = {
   async findById(id: Uuid): Promise<Arena | undefined> {
@@ -119,16 +123,23 @@ export const arenaRepository = {
     return row?.reason ?? undefined;
   },
 
-  async listPendingCancellationIds(limit: number): Promise<Uuid[]> {
+  async listPendingCancellationIds(limit: number, abandonedBefore: Date): Promise<Uuid[]> {
     const rows = await db.select({ id: arenas.id }).from(arenas)
-      .where(and(eq(arenas.status, "lobby"), isNotNull(arenas.cancellationIntent)))
+      .where(and(eq(arenas.status, "lobby"), or(isNotNull(arenas.cancellationIntent), abandonedOpponentPayment(abandonedBefore))))
       .orderBy(asc(arenas.updatedAt), asc(arenas.id)).limit(limit);
     return rows.map(({ id }) => id);
   },
 
+  async requestCancellationForAbandonedEntry(id: Uuid, before: Date): Promise<ArenaCancelledReason | undefined> {
+    const [row] = await db.update(arenas).set({ cancellationIntent: "insufficient_players" })
+      .where(and(eq(arenas.id, id), eq(arenas.status, "lobby"), isNull(arenas.cancellationIntent), abandonedOpponentPayment(before)))
+      .returning({ reason: arenas.cancellationIntent });
+    return row?.reason ?? undefined;
+  },
+
   async touchCancellationIntent(id: Uuid): Promise<void> {
     await db.update(arenas).set({ updatedAt: new Date() })
-      .where(and(eq(arenas.id, id), eq(arenas.status, "lobby"), isNotNull(arenas.cancellationIntent)));
+      .where(and(eq(arenas.id, id), eq(arenas.status, "lobby")));
   },
 
   async cancelIfLobby(id: Uuid, reason: ArenaCancelledReason): Promise<Arena | undefined> {

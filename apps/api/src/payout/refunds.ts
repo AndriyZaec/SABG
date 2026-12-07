@@ -7,12 +7,14 @@ import { refundArenaEntryOnchain } from "../onchain/index.js";
 import { finishArenaCancellation } from "../cs2/arena-cancellation.js";
 
 const CANCELLATION_BATCH_SIZE = 10;
+const ABANDONED_ENTRY_AGE_MS = 2 * 60_000;
 
 async function resumePendingCancellations(): Promise<void> {
-  const pending = await arenaRepository.listPendingCancellationIds(CANCELLATION_BATCH_SIZE);
+  const abandonedBefore = new Date(Date.now() - ABANDONED_ENTRY_AGE_MS);
+  const pending = await arenaRepository.listPendingCancellationIds(CANCELLATION_BATCH_SIZE, abandonedBefore);
   for (const arenaId of pending) {
     try {
-      const cancelled = await finishArenaCancellation(arenaId);
+      const cancelled = await finishArenaCancellation(arenaId, abandonedBefore);
       if (cancelled !== undefined) continue;
     } catch (err) {
       logger.error({ err, arenaId }, "refunds: cancellation recovery failed, retrying next run");

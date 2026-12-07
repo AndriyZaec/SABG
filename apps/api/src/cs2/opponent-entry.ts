@@ -4,6 +4,7 @@ import { Connection, PublicKey, Transaction } from "@solana/web3.js";
 import { BN } from "@coral-xyz/anchor";
 import type { Arena, Uuid } from "@arena/contracts";
 import { db } from "../db/client.js";
+import type { DatabaseTransaction } from "../db/client.js";
 import { arenas, arenaPlayers, cs2OpponentEntries, entryPasses } from "../db/schema.js";
 import { autoplayerRepository } from "../db/repositories/autoplayer.repository.js";
 import { userRepository } from "../db/repositories/user.repository.js";
@@ -41,26 +42,33 @@ async function reconcile(connection: Connection, attempt: Attempt): Promise<bool
   await db.transaction(async (tx) => {
     await tx.update(cs2OpponentEntries).set({ txFeeLamports: meta.fee, entryRentLamports: rent })
       .where(eq(cs2OpponentEntries.signature, attempt.signature));
-    if (meta.err !== null) return;
-    const [inserted] = await tx.insert(entryPasses).values({
-      arenaId: attempt.arenaId,
-      userId: attempt.userId,
-      walletAddress: attempt.walletAddress,
-      txSignature: attempt.signature,
-      amountLamports: attempt.entryFeeLamports,
-      purchasedAt: new Date(),
-      status: "paid",
-    }).onConflictDoNothing({ target: [entryPasses.arenaId, entryPasses.userId] }).returning();
-    if (inserted === undefined) return;
-    await tx.insert(arenaPlayers).values({ arenaId: attempt.arenaId, userId: attempt.userId, status: "active", score: 0, joinedAt: new Date() })
-      .onConflictDoNothing({ target: [arenaPlayers.arenaId, arenaPlayers.userId] });
-    const [updated] = await tx.update(arenas).set({
-      activePlayersCount: sql`${arenas.activePlayersCount} + 1`,
-      prizePoolLamports: sql`${arenas.prizePoolLamports} + ${attempt.entryFeeLamports}`,
-    }).where(and(eq(arenas.id, attempt.arenaId), eq(arenas.status, "lobby"))).returning({ id: arenas.id });
-    if (updated === undefined) throw new Error(`CS2 opponent entered an arena outside its lobby: ${attempt.arenaId}`);
+    if (meta.err === null) await recordEntryPass(tx, attempt, "paid");
   });
   return meta.err === null;
+}
+
+async function recordEntryPass(
+  tx: DatabaseTransaction,
+  attempt: Attempt,
+  status: "paid" | "refunded",
+): Promise<void> {
+  const [inserted] = await tx.insert(entryPasses).values({
+    arenaId: attempt.arenaId,
+    userId: attempt.userId,
+    walletAddress: attempt.walletAddress,
+    txSignature: attempt.signature,
+    amountLamports: attempt.entryFeeLamports,
+    purchasedAt: new Date(),
+    status,
+  }).onConflictDoNothing({ target: [entryPasses.arenaId, entryPasses.userId] }).returning();
+  if (inserted === undefined || status === "refunded") return;
+  await tx.insert(arenaPlayers).values({ arenaId: attempt.arenaId, userId: attempt.userId, status: "active", score: 0, joinedAt: new Date() })
+    .onConflictDoNothing({ target: [arenaPlayers.arenaId, arenaPlayers.userId] });
+  const [updated] = await tx.update(arenas).set({
+    activePlayersCount: sql`${arenas.activePlayersCount} + 1`,
+    prizePoolLamports: sql`${arenas.prizePoolLamports} + ${attempt.entryFeeLamports}`,
+  }).where(and(eq(arenas.id, attempt.arenaId), eq(arenas.status, "lobby"))).returning({ id: arenas.id });
+  if (updated === undefined) throw new Error(`CS2 opponent entered an arena outside its lobby: ${attempt.arenaId}`);
 }
 
 /** Called after on-chain cancellation, before the lobby becomes refundable in Postgres. */
@@ -71,11 +79,19 @@ export async function reconcileCancelledOpponentEntry(arenaId: Uuid, onchainAren
   const { program } = buildProgram();
   const { arena } = deriveArenaPdas(program.programId, new BN(onchainArenaId));
   for (const attempt of attempts) {
-    if (await reconcile(connection, attempt)) continue;
-    const pass = deriveEntryPass(program.programId, arena, new PublicKey(attempt.walletAddress));
-    if (await connection.getAccountInfo(pass, { commitment: "finalized", minContextSlot: cancellationSlot }) !== null) {
-      throw new Error(`Finalized CS2 opponent entry is not yet readable: ${attempt.signature}`);
+    const player = new PublicKey(attempt.walletAddress);
+    const pass = deriveEntryPass(program.programId, arena, player);
+    const account = await connection.getAccountInfo(pass, { commitment: "finalized", minContextSlot: cancellationSlot });
+    if (account === null) continue;
+    if (!account.owner.equals(program.programId)) throw new Error(`Unexpected EntryPass owner: ${pass.toBase58()}`);
+    const entry = program.coder.accounts.decode("entryPass", account.data) as {
+      arena: PublicKey; player: PublicKey; amountLamports: BN; refunded: boolean;
+    };
+    if (!entry.arena.equals(arena) || !entry.player.equals(player) || !entry.amountLamports.eq(new BN(attempt.entryFeeLamports))) {
+      throw new Error(`EntryPass does not match CS2 opponent entry ${attempt.signature}`);
     }
+    // A finalized program-owned pass proves the payment; fee and rent may be unavailable.
+    await db.transaction((tx) => recordEntryPass(tx, attempt, entry.refunded ? "refunded" : "paid"));
   }
 }
 
