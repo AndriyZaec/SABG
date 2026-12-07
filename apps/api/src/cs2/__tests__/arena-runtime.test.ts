@@ -127,10 +127,11 @@ describe("Cs2ArenaRuntime — elimination wiring", () => {
       runtime.openRoundOne("t0");
       expect(runtime.canSeatOpponent()).toBe(true);
       runtime.enableOpponent(PLAYER_YES);
+      runtime.enableOpponent(PLAYER_NO);
       const first = runtime.currentRound!;
       vi.advanceTimersByTime(750);
       expect(runtime.answerFor(PLAYER_YES, first.id)).toBe("yes");
-      expect(runtime.submitAnswer(PLAYER_NO, first.id, "yes").ok).toBe(true);
+      expect(runtime.answerFor(PLAYER_NO, first.id)).toBe("yes");
       bus.publish({ kind: "cs2_snapshot", snapshot: snapshot(0, 0), timestamp: "t1" });
       bus.publish({ kind: "cs2_round_lock", roundNumber: 1, timestamp: "t1" });
       expect(runtime.canSeatOpponent()).toBe(false);
@@ -139,6 +140,7 @@ describe("Cs2ArenaRuntime — elimination wiring", () => {
       bus.publish({ kind: "cs2_round_lock", roundNumber: 2, timestamp: "t2" });
       vi.advanceTimersByTime(750);
       expect(runtime.answerFor(PLAYER_YES, second.id)).toBeUndefined();
+      expect(runtime.answerFor(PLAYER_NO, second.id)).toBeUndefined();
       runtime.stopOpponent();
     } finally {
       random.mockRestore();

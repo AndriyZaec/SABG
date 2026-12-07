@@ -5,29 +5,25 @@ import { BN } from "@coral-xyz/anchor";
 import type { Arena, Uuid } from "@arena/contracts";
 import { db } from "../db/client.js";
 import { arenas, arenaPlayers, cs2OpponentEntries, entryPasses } from "../db/schema.js";
+import { autoplayerRepository } from "../db/repositories/autoplayer.repository.js";
 import { userRepository } from "../db/repositories/user.repository.js";
-import { buildBuyEntryTx, buildProgram, deriveArenaPdas, deriveEntryPass, loadKeypair } from "../onchain/arena-program.js";
+import { buildBuyEntryTx, buildProgram, deriveArenaPdas, deriveEntryPass } from "../onchain/arena-program.js";
 import { onchainConfig } from "../onchain/config.js";
 import { logger } from "../grid/logger.js";
 import { sleep } from "../shared/sleep.js";
+import { openAutoplayerWallet, readAutoplayerWrappingKey } from "./autoplayer-vault.js";
 
 const DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const MAX_ENTRY_LAMPORTS = 100_000_000;
 
 export interface Cs2OpponentEntry {
-  walletAddress: string;
-  buy(arena: Arena): Promise<{ userId: Uuid; username: string; joinedAt: string } | undefined>;
+  fill(arena: Arena, count: number, humanWallets: readonly string[]): Promise<void>;
 }
 
 type Attempt = typeof cs2OpponentEntries.$inferSelect;
 
-async function readAttempt(arenaId: Uuid): Promise<Attempt | undefined> {
-  const [attempt] = await db.select().from(cs2OpponentEntries).where(eq(cs2OpponentEntries.arenaId, arenaId));
-  return attempt;
-}
-
-export async function findCs2OpponentEntry(arenaId: Uuid): Promise<{ userId: Uuid; walletAddress: string } | undefined> {
-  return readAttempt(arenaId);
+export async function listCs2OpponentEntries(arenaId: Uuid): Promise<Attempt[]> {
+  return db.select().from(cs2OpponentEntries).where(eq(cs2OpponentEntries.arenaId, arenaId));
 }
 
 async function reconcile(connection: Connection, attempt: Attempt): Promise<boolean> {
@@ -44,7 +40,7 @@ async function reconcile(connection: Connection, attempt: Attempt): Promise<bool
 
   await db.transaction(async (tx) => {
     await tx.update(cs2OpponentEntries).set({ txFeeLamports: meta.fee, entryRentLamports: rent })
-      .where(eq(cs2OpponentEntries.arenaId, attempt.arenaId));
+      .where(eq(cs2OpponentEntries.signature, attempt.signature));
     if (meta.err !== null) return;
     const [inserted] = await tx.insert(entryPasses).values({
       arenaId: attempt.arenaId,
@@ -69,74 +65,84 @@ async function reconcile(connection: Connection, attempt: Attempt): Promise<bool
 
 /** Called after on-chain cancellation, before the lobby becomes refundable in Postgres. */
 export async function reconcileCancelledOpponentEntry(arenaId: Uuid, onchainArenaId: number): Promise<void> {
-  const attempt = await readAttempt(arenaId);
-  if (attempt === undefined || attempt.txFeeLamports !== null) return;
+  const attempts = (await listCs2OpponentEntries(arenaId)).filter((attempt) => attempt.txFeeLamports === null);
+  if (attempts.length === 0) return;
   const connection = new Connection(onchainConfig.rpcUrl, "finalized");
-  if (await reconcile(connection, attempt)) return;
   const { program } = buildProgram();
   const { arena } = deriveArenaPdas(program.programId, new BN(onchainArenaId));
-  const pass = deriveEntryPass(program.programId, arena, new PublicKey(attempt.walletAddress));
-  if (await connection.getAccountInfo(pass, "finalized") !== null) {
-    throw new Error(`Finalized CS2 opponent entry is not yet readable: ${attempt.signature}`);
+  for (const attempt of attempts) {
+    if (await reconcile(connection, attempt)) continue;
+    const pass = deriveEntryPass(program.programId, arena, new PublicKey(attempt.walletAddress));
+    if (await connection.getAccountInfo(pass, "finalized") !== null) {
+      throw new Error(`Finalized CS2 opponent entry is not yet readable: ${attempt.signature}`);
+    }
   }
 }
 
-export async function createDevnetOpponentEntry(secret: string): Promise<Cs2OpponentEntry> {
+export async function createDevnetOpponentEntry(): Promise<Cs2OpponentEntry> {
   if (!onchainConfig.enabled) throw new Error("CS2 opponent entries require on-chain arenas");
   const connection = new Connection(onchainConfig.rpcUrl, "finalized");
   if (await connection.getGenesisHash() !== DEVNET_GENESIS) throw new Error("CS2 opponent entries require Solana devnet");
-  let signer;
-  try {
-    signer = loadKeypair(secret);
-  } catch {
-    throw new Error("Invalid CS2 opponent keypair");
-  }
-  if (onchainConfig.authoritySecret !== undefined && signer.publicKey.equals(loadKeypair(onchainConfig.authoritySecret).publicKey)) {
-    throw new Error("The CS2 opponent requires a separate wallet from the arena authority");
-  }
-  const walletAddress = signer.publicKey.toBase58();
-
   return {
-    walletAddress,
-    async buy(arena) {
-      if (arena.status !== "lobby" || arena.onchainArenaId === undefined || arena.entryFeeLamports <= 0 ||
-          arena.entryFeeLamports > MAX_ENTRY_LAMPORTS) return undefined;
-      const user = await userRepository.upsertByWallet(walletAddress, `fan_${walletAddress.slice(0, 6)}`);
-      let attempt = await readAttempt(arena.id);
-      if (attempt !== undefined && attempt.userId !== user.id) return undefined;
-      if (attempt === undefined) {
-        const raw = await buildBuyEntryTx(arena.onchainArenaId, walletAddress);
-        const transaction = Transaction.from(Buffer.from(raw, "base64"));
-        transaction.sign(signer);
-        if (transaction.signature === null) throw new Error("CS2 opponent entry could not be signed");
-        const [created] = await db.insert(cs2OpponentEntries).values({
-          arenaId: arena.id, userId: user.id, walletAddress,
-          signature: bs58.encode(transaction.signature), entryFeeLamports: arena.entryFeeLamports,
-        }).onConflictDoNothing({ target: cs2OpponentEntries.arenaId }).returning();
-        attempt = created ?? await readAttempt(arena.id);
-        if (attempt === undefined || attempt.userId !== user.id) return undefined;
-        if (created !== undefined) {
-          try {
-            await connection.sendRawTransaction(transaction.serialize(), { maxRetries: 0 });
-          } catch (err) {
-            // Transport errors can occur after broadcast; the saved signature is the source of truth.
-            logger.warn({ err, arenaId: arena.id, signature: attempt.signature }, "cs2: opponent entry send was not acknowledged");
+    async fill(arena, count, humanWallets) {
+      const { onchainArenaId } = arena;
+      if (arena.status !== "lobby" || onchainArenaId === undefined || humanWallets.length === 0 ||
+          arena.entryFeeLamports <= 0 || arena.entryFeeLamports > MAX_ENTRY_LAMPORTS) return;
+      const previous = await listCs2OpponentEntries(arena.id);
+      const key = readAutoplayerWrappingKey();
+      try {
+        if (count > 0 && key !== undefined && previous.length === 0) {
+          const wallets = (await autoplayerRepository.list()).filter((wallet) => wallet.enabled && !humanWallets.includes(wallet.walletAddress));
+          const funded: string[] = [];
+          if (wallets.length > 0) {
+            const { program } = buildProgram();
+            const rent = await connection.getMinimumBalanceForRentExemption(program.account.entryPass.size);
+            // The standard entry transaction has one signature; leave a small fee margin.
+            const required = arena.entryFeeLamports + rent + 10_000;
+            for (let i = 0; i < wallets.length; i += 100) {
+              const batch = wallets.slice(i, i + 100);
+              const accounts = await connection.getMultipleAccountsInfo(batch.map((wallet) => new PublicKey(wallet.walletAddress)), "confirmed");
+              batch.forEach((wallet, index) => {
+                if ((accounts[index]?.lamports ?? 0) >= required) funded.push(wallet.walletAddress);
+              });
+            }
           }
+          const reserved = await autoplayerRepository.reserve(arena.id, funded, count);
+          await Promise.all(reserved.filter((address) => funded.includes(address)).slice(0, count).map(async (address) => {
+            try {
+              const wallet = await autoplayerRepository.find(address);
+              if (wallet?.reservedArenaId !== arena.id || !wallet.enabled) return;
+              const signer = openAutoplayerWallet(wallet.walletAddress, wallet.sealedSeed, key);
+              const user = await userRepository.upsertByWallet(address, `fan_${address.slice(0, 6)}`);
+              const raw = await buildBuyEntryTx(onchainArenaId, address);
+              const transaction = Transaction.from(Buffer.from(raw, "base64"));
+              transaction.sign(signer);
+              if (transaction.signature === null) throw new Error("CS2 opponent entry could not be signed");
+              const [saved] = await db.insert(cs2OpponentEntries).values({
+                arenaId: arena.id, userId: user.id, walletAddress: address,
+                signature: bs58.encode(transaction.signature), entryFeeLamports: arena.entryFeeLamports,
+              }).onConflictDoNothing().returning({ signature: cs2OpponentEntries.signature });
+              if (saved !== undefined) await connection.sendRawTransaction(transaction.serialize(), { maxRetries: 0 });
+            } catch (err) {
+              logger.warn({ err, arenaId: arena.id, walletAddress: address }, "cs2: Autoplayer entry not acknowledged");
+            }
+          }));
         }
+      } finally {
+        key?.fill(0);
       }
 
+      let pending = (await listCs2OpponentEntries(arena.id)).filter(({ txFeeLamports }) => txFeeLamports === null);
       const deadline = Date.now() + 20_000;
-      do {
-        const { value } = await connection.getSignatureStatuses([attempt.signature], { searchTransactionHistory: true });
-        if (value[0]?.confirmationStatus === "finalized") {
-          if (await reconcile(connection, attempt)) {
-            return { userId: user.id, username: user.username, joinedAt: new Date().toISOString() };
-          }
-          if (value[0].err !== null) return undefined;
+      while (pending.length > 0) {
+        const { value } = await connection.getSignatureStatuses(pending.map(({ signature }) => signature), { searchTransactionHistory: true });
+        for (let index = 0; index < pending.length; index++) {
+          if (value[index]?.confirmationStatus === "finalized") await reconcile(connection, pending[index]!);
         }
-        if (Date.now() >= deadline) return undefined;
+        pending = (await listCs2OpponentEntries(arena.id)).filter(({ txFeeLamports }) => txFeeLamports === null);
+        if (pending.length === 0 || Date.now() >= deadline) break;
         await sleep(1_000);
-      } while (true);
+      }
     },
   };
 }

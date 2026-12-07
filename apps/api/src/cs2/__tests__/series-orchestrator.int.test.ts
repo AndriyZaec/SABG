@@ -601,7 +601,7 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     }
   });
 
-  it.each([0, 1, 2])("funds the solo seat only (%s humans)", async (humans) => {
+  it.each([[0, 2], [1, 0], [2, 0], [1, 2], [2, 2]])("applies the automatic entry setting (%s humans, count %s)", async (humans, count) => {
     const at = clockFrom(new Date(Date.now() + 95 * 60 * MIN).toISOString());
     const series = await seriesRepository.upsertByGridSeriesId(`int-test-${randomUUID()}`, {
       format: 3, scheduledStartTime: new Date(at(0)),
@@ -609,21 +609,29 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     seriesIds.push(series.id);
     const teams = await synchronizeTestTeams(series.id);
     const writeQueue = new WriteQueue();
-    const walletAddress = `opponent-test-${randomUUID()}`;
-    const opponent = await userRepository.upsertByWallet(walletAddress, "Test opponent");
-    userIds.push(opponent.id);
-    const buy = vi.fn(async ({ id }: { id: string }) => {
-      const signature = `int-test-tx-${randomUUID()}`;
-      await entryPassRepository.create({
-        arenaId: id, userId: opponent.id, walletAddress, amountLamports: 1000, txSignature: signature,
-      });
-      return { userId: opponent.id, username: opponent.username, joinedAt: at(0) };
+    const opponents: string[] = [];
+    const fill = vi.fn(async ({ id }: { id: string }, count: number) => {
+      for (let i = 0; i < count; i++) {
+        const walletAddress = `opponent-test-${randomUUID()}`;
+        const opponent = await userRepository.upsertByWallet(walletAddress, "Test opponent");
+        opponents.push(opponent.id);
+        userIds.push(opponent.id);
+        const signature = `int-test-tx-${randomUUID()}`;
+        await db.insert(schema.cs2OpponentEntries).values({
+          arenaId: id, userId: opponent.id, walletAddress, signature, entryFeeLamports: 1000, txFeeLamports: 1,
+        });
+        await entryPassRepository.create({
+          arenaId: id, userId: opponent.id, walletAddress, amountLamports: 1000, txSignature: signature,
+        });
+      }
     });
     let runtime: Cs2ArenaRuntime | undefined;
     const orchestrator = await Cs2SeriesOrchestrator.create(series, {
-      writeQueue, entryFeeLamports: 1000, opponentEntry: { walletAddress, buy },
+      writeQueue, entryFeeLamports: 1000, opponentEntry: { fill },
       onArenaOpened: (_arenaId, current) => { runtime = current; },
     });
+    const { settingsRepository } = await import("../../db/repositories/settings.repository.js");
+    const readCount = vi.spyOn(settingsRepository, "getCs2AutoplayersPerArena").mockResolvedValue(count);
     try {
       await orchestrator.poll(snapshot(teams, {}), at(-10));
       const match = (await matchRepository.listBySeriesId(series.id))[0]!;
@@ -633,13 +641,38 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
       for (let i = 0; i < humans; i++) await addPaidPass(arena.id);
       await orchestrator.poll(snapshot(teams, { hasLiveGame: true }), at(0));
 
-      expect(buy).toHaveBeenCalledTimes(humans === 1 ? 1 : 0);
-      expect((await arenaRepository.findById(arena.id))?.status).toBe(humans === 0 ? "cancelled" : "live");
-      expect(runtime?.statusFor(opponent.id)).toBe(humans === 1 ? "active" : undefined);
-      expect(await entryPassRepository.listByArenaId(arena.id)).toHaveLength(humans === 1 ? 2 : humans);
+      const addsAutoplayer = humans > 0 && count > 0;
+      const paidSeats = humans + (addsAutoplayer ? count : 0);
+      expect(fill).toHaveBeenCalledTimes(Number(addsAutoplayer));
+      expect((await arenaRepository.findById(arena.id))?.status).toBe(paidSeats < 2 ? "cancelled" : "live");
+      for (const userId of opponents) expect(runtime?.statusFor(userId)).toBe("active");
+      expect(await entryPassRepository.listByArenaId(arena.id)).toHaveLength(paidSeats);
     } finally {
+      readCount.mockRestore();
       orchestrator.stopOpponents();
       await writeQueue.drain();
+    }
+  });
+
+  it("reserves one wallet across competing lobbies and reuses it after the first arena ends", async () => {
+    const { autoplayerRepository } = await import("../../db/repositories/autoplayer.repository.js");
+    const first = await openArenaOne(96);
+    const second = await openArenaOne(97);
+    const walletAddress = `reservation-test-${randomUUID()}`;
+    try {
+      await autoplayerRepository.create({ walletAddress, sealedSeed: "test" });
+      await autoplayerRepository.setEnabled(walletAddress, true);
+      const reservations = await Promise.all([first, second].map(({ arena1 }) =>
+        autoplayerRepository.reserve(arena1.id, [walletAddress], 1)));
+      expect(reservations.flat()).toEqual([walletAddress]);
+      const winner = reservations[0]?.length === 1 ? first : second;
+      const other = winner === first ? second : first;
+      expect(await autoplayerRepository.reserve(winner.arena1.id, [walletAddress], 1)).toEqual([walletAddress]);
+      await arenaRepository.cancelIfLobby(winner.arena1.id, "operator_skip");
+      expect(await autoplayerRepository.reserve(other.arena1.id, [walletAddress], 1)).toEqual([walletAddress]);
+    } finally {
+      await db.delete(schema.cs2Autoplayers).where(eq(schema.cs2Autoplayers.walletAddress, walletAddress));
+      await Promise.all([first.writeQueue.drain(), second.writeQueue.drain()]);
     }
   });
 

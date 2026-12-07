@@ -14,6 +14,7 @@ import { matchRepository } from "../db/repositories/match.repository.js";
 import { predictionRepository } from "../db/repositories/prediction.repository.js";
 import { predictionRoundRepository } from "../db/repositories/prediction-round.repository.js";
 import { seriesRepository } from "../db/repositories/series.repository.js";
+import { settingsRepository } from "../db/repositories/settings.repository.js";
 import { userRepository } from "../db/repositories/user.repository.js";
 import { logger } from "../grid/logger.js";
 
@@ -23,7 +24,7 @@ import { cancelArenaOnchain } from "../onchain/index.js";
 import { payoutService } from "../payout/index.js";
 import type { Arena, ArenaCancelledReason, Cs2GameSnapshot, Cs2Match, IsoDateTime, PredictionRound, Series, Uuid } from "@arena/contracts";
 import { Cs2ArenaRuntime, type Cs2ArenaPersistence, type Cs2ArenaPlayerResult } from "./arena-runtime.js";
-import { findCs2OpponentEntry, reconcileCancelledOpponentEntry, type Cs2OpponentEntry } from "./opponent-entry.js";
+import { listCs2OpponentEntries, reconcileCancelledOpponentEntry, type Cs2OpponentEntry } from "./opponent-entry.js";
 import {
   initialCs2SeriesLifecycleState,
   processCs2SeriesPoll,
@@ -455,29 +456,27 @@ export class Cs2SeriesOrchestrator {
     if (arena?.status !== "lobby" && arena?.status !== "live") {
       throw new Error(`Cannot start CS2 arena ${opened.arenaId}: it is no longer open`);
     }
-    const paidEntries = (await entryPassRepository.listByArenaId(opened.arenaId)).filter((pass) => pass.status === "paid");
+    const readPaid = async () => (await entryPassRepository.listByArenaId(opened.arenaId)).filter((pass) => pass.status === "paid");
+    let paidEntries = await readPaid();
     const opponentEntry = this.options.opponentEntry;
-    const previous = arena.onchainArenaId === undefined ? undefined : await findCs2OpponentEntry(arena.id);
-    const humans = paidEntries.filter((pass) => pass.userId !== previous?.userId);
-    const paidOpponent = paidEntries.find((pass) => pass.userId === previous?.userId);
-    let opponentId: Uuid | undefined;
-    if (arena.status === "lobby" && humans.length === 1 && opened.runtime.canSeatOpponent() &&
-        opponentEntry !== undefined && humans[0]?.walletAddress !== opponentEntry.walletAddress &&
-        (previous === undefined || previous.walletAddress === opponentEntry.walletAddress)) {
-      const seat = await opponentEntry.buy(arena).catch((err: unknown) => {
-        logger.error({ err, arenaId: arena.id }, "cs2: opponent entry could not be completed");
-        return undefined;
-      });
-      if (seat !== undefined) {
-        opened.runtime.join(seat.userId, seat.username, seat.joinedAt);
-        opponentId = seat.userId;
+    let attempts = arena.onchainArenaId === undefined && opponentEntry === undefined ? [] : await listCs2OpponentEntries(arena.id);
+    const previouslyAssigned = new Set(attempts.map(({ walletAddress }) => walletAddress));
+    const humans = paidEntries.filter(({ walletAddress }) => !previouslyAssigned.has(walletAddress));
+    const firstOpen = opened.runtime.canSeatOpponent();
+    if (arena.status === "lobby" && humans.length > 0 && firstOpen && opponentEntry !== undefined) {
+      const count = await settingsRepository.getCs2AutoplayersPerArena();
+      if (count > 0 || attempts.some(({ txFeeLamports }) => txFeeLamports === null)) {
+        await opponentEntry.fill(arena, count, humans.map(({ walletAddress }) => walletAddress)).catch((err: unknown) => {
+          logger.error({ err, arenaId: arena.id }, "cs2: Autoplayer entries could not be completed");
+        });
+        attempts = await listCs2OpponentEntries(arena.id);
+        paidEntries = await readPaid();
       }
-    } else if (arena.status === "live") {
-      // An in-process retry after setLiveIfOpen already committed must not buy again.
-      opponentId = paidOpponent?.userId;
     }
-    const unresolvedOpponent = previous !== undefined && opponentId === undefined;
-    if ((humans.length < 2 && (humans.length !== 1 || opponentId === undefined)) || unresolvedOpponent) {
+    const assigned = new Set(attempts.map(({ walletAddress }) => walletAddress));
+    const seats = paidEntries.filter(({ walletAddress }) => assigned.has(walletAddress));
+    const unresolved = attempts.some(({ txFeeLamports }) => txFeeLamports === null);
+    if (arena.status === "lobby" && (humans.length === 0 || paidEntries.length < 2 || unresolved || (!firstOpen && seats.length > 0))) {
       await this.cancelArena(matchIndex, "insufficient_players");
       await matchRepository.setStatus(opened.matchId, "live");
       return;
@@ -487,7 +486,12 @@ export class Cs2SeriesOrchestrator {
       throw new Error(`Cannot start CS2 arena ${opened.arenaId}: it is no longer open`);
     }
     opened.runtime.onMatchLiveDetected(now);
-    if (opponentId !== undefined) opened.runtime.enableOpponent(opponentId);
+    for (const seat of seats) {
+      const user = await userRepository.findById(seat.userId);
+      if (user === undefined) throw new Error(`Paid Autoplayer ${seat.userId} has no user row`);
+      opened.runtime.join(user.id, user.username, seat.purchasedAt);
+      opened.runtime.enableOpponent(user.id);
+    }
     await matchRepository.setStatus(opened.matchId, "live");
   }
 

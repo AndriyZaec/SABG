@@ -76,8 +76,8 @@ export class Cs2ArenaRuntime implements ArenaRuntimeLike {
   private pendingWinners: Uuid[] | undefined;
   private winners: Uuid[] | undefined;
   private matchLiveDetectedAt: IsoDateTime | undefined;
-  private opponentId: Uuid | undefined;
-  private opponentTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly opponentIds = new Set<Uuid>();
+  private readonly opponentTimers = new Map<Uuid, ReturnType<typeof setTimeout>>();
   private opponentScore: Cs2OpponentContext["score"];
   private readonly opponentHistory: Cs2OpponentContext["completedRounds"][number][] = [];
 
@@ -105,7 +105,7 @@ export class Cs2ArenaRuntime implements ArenaRuntimeLike {
       onTransition: (event) => this.onRoundTransition(event),
     });
     options.bus.subscribe((signal) => {
-      if (signal.kind !== "cs2_round_end" || this.opponentId === undefined) return;
+      if (signal.kind !== "cs2_round_end" || this.opponentIds.size === 0) return;
       const [a, b] = signal.snapshot.teams;
       const previous = this.opponentScore;
       const deltaA = a.score - (previous?.find((t) => t.teamId === a.teamId)?.score ?? 0);
@@ -141,38 +141,38 @@ export class Cs2ArenaRuntime implements ArenaRuntimeLike {
   }
 
   enableOpponent(userId: Uuid): void {
-    if (this.opponentId === userId || this.statusFor(userId) !== "active") return;
-    this.opponentId = userId;
+    if (this.opponentIds.has(userId) || this.statusFor(userId) !== "active") return;
+    this.opponentIds.add(userId);
     const open = [...this.roundEngine.roundsByNumber.values()].find((round) => round.status === "open");
-    if (open !== undefined) this.scheduleOpponentAnswer(open);
+    if (open !== undefined) this.scheduleOpponentAnswer(open, userId);
   }
 
   stopOpponent(): void {
-    this.opponentId = undefined;
-    this.clearOpponentTimer();
+    this.opponentIds.clear();
+    this.clearOpponentTimers();
   }
 
-  private clearOpponentTimer(): void {
-    clearTimeout(this.opponentTimer);
-    this.opponentTimer = undefined;
+  private clearOpponentTimers(): void {
+    for (const timer of this.opponentTimers.values()) clearTimeout(timer);
+    this.opponentTimers.clear();
   }
 
-  private scheduleOpponentAnswer(round: PredictionRound): void {
-    const userId = this.opponentId;
+  private scheduleOpponentAnswer(round: PredictionRound, userId: Uuid): void {
     const question = round.settlementCondition;
-    if (userId === undefined || this.statusFor(userId) !== "active" || question.discipline !== "cs2") return;
+    if (this.statusFor(userId) !== "active" || question.discipline !== "cs2") return;
     if (this.answerFor(userId, round.id) !== undefined) return;
-    this.clearOpponentTimer();
+    clearTimeout(this.opponentTimers.get(userId));
     const { answer, delayMs } = decideCs2OpponentAnswer({
       question,
       ...(this.opponentScore === undefined ? {} : { score: this.opponentScore }),
       completedRounds: this.opponentHistory,
     }, Math.random);
-    this.opponentTimer = setTimeout(() => {
-      this.opponentTimer = undefined;
+    const timer = setTimeout(() => {
+      this.opponentTimers.delete(userId);
       if (this.answerFor(userId, round.id) === undefined) this.submitAnswer(userId, round.id, answer);
     }, delayMs);
-    this.opponentTimer.unref();
+    timer.unref();
+    this.opponentTimers.set(userId, timer);
   }
 
   get currentRound(): PredictionRound | undefined {
@@ -248,10 +248,10 @@ export class Cs2ArenaRuntime implements ArenaRuntimeLike {
       case "open":
         this.persistence?.upsertRound(event.round);
         this.broadcaster?.broadcast(this.arenaId, { type: "round.open", round: event.round });
-        this.scheduleOpponentAnswer(event.round);
+        for (const userId of this.opponentIds) this.scheduleOpponentAnswer(event.round, userId);
         return;
       case "lock":
-        this.clearOpponentTimer();
+        this.clearOpponentTimers();
         this.handleLock(event.roundId, event.roundNumber);
         return;
       case "settle":

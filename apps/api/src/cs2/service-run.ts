@@ -16,6 +16,8 @@ import { Cs2Autopilot, createCs2AutopilotDeps, registerCs2AutopilotJobs } from "
 import { cs2CatalogConfig } from "./catalog-config.js";
 import { cs2Config } from "./config/env.js";
 import { createDevnetOpponentEntry } from "./opponent-entry.js";
+import { readAutoplayerWrappingKey } from "./autoplayer-vault.js";
+import { onchainConfig } from "../onchain/config.js";
 
 const CS2_ENTRY_FEE_LAMPORTS = 100_000_000; // 0.1 SOL
 
@@ -61,8 +63,10 @@ async function main(): Promise<void> {
   try {
     await checkDatabaseConnection();
     await settingsRepository.bootstrapActiveCs2TournamentId(cs2CatalogConfig.tournamentIds);
-    const opponentSecret = process.env.CS2_OPPONENT_SECRET;
-    const opponentEntry = opponentSecret ? await createDevnetOpponentEntry(opponentSecret) : undefined;
+    const wrappingKey = readAutoplayerWrappingKey();
+    const enableAutoplayers = wrappingKey !== undefined && onchainConfig.enabled;
+    wrappingKey?.fill(0);
+    const opponentEntry = enableAutoplayers ? await createDevnetOpponentEntry() : undefined;
     if (abortController.signal.aborted) return;
     gatewayServer = createGatewayServer({
       runtimeConfig: { gameSource: "catalog", sourceLabel: "CS2 SCHEDULE" },

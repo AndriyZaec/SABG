@@ -239,6 +239,13 @@
       "when": 1796652362215,
       "tag": "0033_cs2_autoplayer_registry",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796652720109,
+      "tag": "0034_cs2_autoplayer_reservations",
+      "breakpoints": true
     }
   ]
 }
