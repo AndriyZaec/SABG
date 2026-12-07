@@ -5,6 +5,7 @@ import express from "express";
 import { z } from "zod";
 import { LEADERBOARD_MARK_ACTIONS, MAX_AUTOPLAYERS_PER_ARENA } from "@arena/contracts";
 import { logger } from "../gateway/logger.js";
+import { autoplayerPolicySchema } from "../cs2/autoplayer-policy.js";
 import type { OperatorControlService, OperatorIdentity } from "./service.js";
 
 const GridIdSchema = z.string().trim().min(1).max(200).regex(/^[A-Za-z0-9._:-]+$/u);
@@ -24,6 +25,7 @@ const PrizeImageUrlSchema = z
 const MutationSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("autopilot.set"), enabled: z.boolean() }),
   z.object({ type: z.literal("autoplayers.count.set"), count: z.number().int().min(0).max(MAX_AUTOPLAYERS_PER_ARENA) }),
+  z.object({ type: z.literal("autoplayers.policy.set"), policy: autoplayerPolicySchema }),
   z.object({ type: z.literal("autoplayers.create") }),
   z.object({ type: z.literal("autoplayers.enabled.set"), walletAddress: WalletSchema, enabled: z.boolean() }),
   z.object({ type: z.literal("autoplayers.withdraw"), walletAddress: WalletSchema, quoteId: z.string().uuid(), treasuryAddress: WalletSchema,

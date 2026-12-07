@@ -599,7 +599,15 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     }
   });
 
-  it.each([[0, 2], [1, 0], [2, 0], [1, 2], [2, 2]])("applies the automatic entry setting (%s humans, count %s)", async (humans, count) => {
+  it.each([
+    { humans: 0, policy: { mode: "all_nonempty", count: 2 } as const, expected: 0 },
+    { humans: 1, policy: { mode: "off" } as const, expected: 0 },
+    { humans: 2, policy: { mode: "off" } as const, expected: 0 },
+    { humans: 1, policy: { mode: "solo_fallback" } as const, expected: 1 },
+    { humans: 2, policy: { mode: "solo_fallback" } as const, expected: 0 },
+    { humans: 1, policy: { mode: "all_nonempty", count: 2 } as const, expected: 2 },
+    { humans: 2, policy: { mode: "all_nonempty", count: 2 } as const, expected: 2 },
+  ])("applies the automatic entry setting ($humans humans, $policy.mode)", async ({ humans, policy, expected }) => {
     const at = clockFrom(new Date(Date.now() + 95 * 60 * MIN).toISOString());
     const series = await seriesRepository.upsertByGridSeriesId(`int-test-${randomUUID()}`, {
       format: 3, scheduledStartTime: new Date(at(0)),
@@ -629,7 +637,7 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
       onArenaOpened: (_arenaId, current) => { runtime = current; },
     });
     const { settingsRepository } = await import("../../db/repositories/settings.repository.js");
-    const readCount = vi.spyOn(settingsRepository, "getCs2AutoplayersPerArena").mockResolvedValue(count);
+    const readPolicy = vi.spyOn(settingsRepository, "getCs2AutoplayerPolicy").mockResolvedValue(policy);
     try {
       await orchestrator.poll(snapshot(teams, {}), at(-10));
       const match = (await matchRepository.listBySeriesId(series.id))[0]!;
@@ -639,14 +647,13 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
       for (let i = 0; i < humans; i++) await addPaidPass(arena.id);
       await orchestrator.poll(snapshot(teams, { hasLiveGame: true }), at(0));
 
-      const addsAutoplayer = humans > 0 && count > 0;
-      const paidSeats = humans + (addsAutoplayer ? count : 0);
-      expect(fill).toHaveBeenCalledTimes(Number(addsAutoplayer));
+      const paidSeats = humans + expected;
+      expect(fill).toHaveBeenCalledTimes(Number(expected > 0));
       expect((await arenaRepository.findById(arena.id))?.status).toBe(paidSeats < 2 ? "cancelled" : "live");
       for (const userId of opponents) expect(runtime?.statusFor(userId)).toBe("active");
       expect(await entryPassRepository.listByArenaId(arena.id)).toHaveLength(paidSeats);
     } finally {
-      readCount.mockRestore();
+      readPolicy.mockRestore();
       orchestrator.stopOpponents();
       await writeQueue.drain();
     }

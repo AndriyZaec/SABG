@@ -5,6 +5,7 @@ import type {
   AdminLeaderboardWinner,
   AdminMutationCommand,
   AdminMutationResult,
+  AutoplayerPolicy,
   Cs2OperatorDiscoveryPayload,
   OperatorAuditDetails,
   OperatorAuditPage,
@@ -18,6 +19,7 @@ import { tryAcquireOperatorMutationLock, type ReleaseDatabaseLock } from "../db/
 import { cs2CatalogRepository } from "../db/repositories/cs2-catalog.repository.js";
 import { operatorAuditRepository, type AppendOperatorAudit } from "../db/repositories/operator-audit.repository.js";
 import { readAutoplayerStats } from "../cs2/opponent-stats.js";
+import { readAutoplayerBalances } from "../cs2/autoplayer-balances.js";
 import { createAutoplayerWallet, openAutoplayerWallet, readAutoplayerWrappingKey } from "../cs2/autoplayer-vault.js";
 import { autoplayerRepository } from "../db/repositories/autoplayer.repository.js";
 import { autoplayersWithdrawalQuote, withdrawAutoplayer } from "../cs2/autoplayer-withdrawal.js";
@@ -79,8 +81,8 @@ export interface OperatorControlDependencies {
   setActiveTournamentId(gridTournamentId: string): Promise<void>;
   isAutopilotEnabled(): Promise<boolean>;
   setAutopilotEnabled(enabled: boolean): Promise<void>;
-  getAutoplayersPerArena(): Promise<number>;
-  setAutoplayersPerArena(count: number): Promise<void>;
+  getAutoplayerPolicy(): Promise<AutoplayerPolicy>;
+  setAutoplayerPolicy(policy: AutoplayerPolicy): Promise<void>;
   readRuntimeState(): Promise<{ runningSeriesIds: string[]; unfinishedArenaCount: number }>;
   hasRunner(): boolean;
   runWhileIdle<T>(task: () => Promise<T>): Promise<{ kind: "busy" } | { kind: "completed"; value: T }>;
@@ -128,6 +130,7 @@ const targetIdFor = (command: AdminMutationCommand): string | undefined => {
     case "autopilot.set":
       return CS2_AUTOPILOT_SETTING;
     case "autoplayers.count.set":
+    case "autoplayers.policy.set":
       return CS2_AUTOPLAYERS_PER_ARENA_SETTING;
     case "autoplayers.enabled.set":
     case "autoplayers.withdraw":
@@ -174,8 +177,8 @@ function createDefaultDependencies(
     setActiveTournamentId: (id) => settingsRepository.setActiveCs2TournamentId(id),
     isAutopilotEnabled: () => settingsRepository.isEnabled(CS2_AUTOPILOT_SETTING),
     setAutopilotEnabled: (enabled) => settingsRepository.setEnabled(CS2_AUTOPILOT_SETTING, enabled),
-    getAutoplayersPerArena: () => settingsRepository.getCs2AutoplayersPerArena(),
-    setAutoplayersPerArena: (count) => settingsRepository.setCs2AutoplayersPerArena(count),
+    getAutoplayerPolicy: () => settingsRepository.getCs2AutoplayerPolicy(),
+    setAutoplayerPolicy: (policy) => settingsRepository.setCs2AutoplayerPolicy(policy),
     readRuntimeState: () => operatorControlRepository.readRuntimeState(),
     hasRunner,
     runWhileIdle,
@@ -242,11 +245,14 @@ export class OperatorControlService {
   }
 
   async autoplayers() {
-    const [perArena, stats, registry] = await Promise.all([this.deps.getAutoplayersPerArena(), readAutoplayerStats(), autoplayerRepository.list()]);
+    const [policy, stats, registry] = await Promise.all([this.deps.getAutoplayerPolicy(), readAutoplayerStats(), autoplayerRepository.list()]);
     const key = readAutoplayerWrappingKey();
     const canCreate = key !== undefined;
     key?.fill(0);
-    return { perArena, ...stats, registry, canCreate };
+    const balances = await readAutoplayerBalances(registry.map(({ walletAddress }) => walletAddress));
+    return { policy, ...stats, canCreate, registry: registry.map((wallet) => ({
+      ...wallet, balanceLamports: balances.get(wallet.walletAddress) ?? null,
+    })) };
   }
 
   autoplayerWithdrawal(walletAddress: string, fresh: boolean) {
@@ -419,10 +425,13 @@ export class OperatorControlService {
         await this.deps.setAutopilotEnabled(command.enabled);
         return { result: { status: "succeeded" }, details: { before, after: command.enabled } };
       }
-      case "autoplayers.count.set": {
-        const before = await this.deps.getAutoplayersPerArena();
-        await this.deps.setAutoplayersPerArena(command.count);
-        return { result: { status: "succeeded" }, details: { before, after: command.count } };
+      case "autoplayers.count.set":
+      case "autoplayers.policy.set": {
+        const before = await this.deps.getAutoplayerPolicy();
+        const after: AutoplayerPolicy = command.type === "autoplayers.policy.set" ? command.policy
+          : command.count === 0 ? { mode: "off" } : { mode: "all_nonempty", count: command.count };
+        await this.deps.setAutoplayerPolicy(after);
+        return { result: { status: "succeeded" }, details: { before: JSON.stringify(before), after: JSON.stringify(after) } };
       }
       case "autoplayers.create": {
         const key = readAutoplayerWrappingKey();

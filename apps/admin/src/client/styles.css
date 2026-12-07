@@ -186,6 +186,11 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--yellow); outlin
 .autoplayer-table-note { margin: 0; padding: 12px 15px; color: var(--muted); font-size: 0.75rem; border-top: 1px solid var(--line); }
 .autoplayer-settings { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
 .autoplayer-settings input { width: 100%; }
+.autoplayer-settings select { min-height: 42px; padding: 0 12px; border: 1px solid #364148; color: var(--ink); background: #0a0f12; }
+.autoplayer-settings select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.autoplayer-pool-count, .autoplayer-mode-help { color: var(--muted); font-size: 0.75rem; }
+.autoplayer-pool-count { align-self: center; }
+.autoplayer-mode-help { margin: 8px 0 0; }
 .autoplayer-table td > button + button { margin-left: 6px; }
 .autoplayer-withdrawal dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 14px; font-size: 0.8rem; }
 .autoplayer-withdrawal dt { color: var(--muted); }

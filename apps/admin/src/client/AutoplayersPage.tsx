@@ -1,20 +1,23 @@
 import { useEffect, useState } from "react";
 import { MAX_AUTOPLAYERS_PER_ARENA } from "@arena/contracts";
-import type { AdminAutoplayersResponse, AdminMutationCommand, AutoplayerStats } from "@arena/contracts";
+import type { AdminAutoplayersResponse, AdminMutationCommand, AutoplayerPolicy, AutoplayerStats } from "@arena/contracts";
 import type { AdminSessionResponse } from "../shared/session.js";
 import { AdminApiError, mutateControl, readAutoplayers } from "./api.js";
 import { AutoplayerWithdrawalDialog } from "./AutoplayerWithdrawalDialog.js";
 
 const amount = new Intl.NumberFormat("en-US");
 const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
+const sol = new Intl.NumberFormat("en-US", { maximumFractionDigits: 9 });
 
-function StatsRow({ wallet, stats, enabled, toggle, withdraw, busy }: {
+function StatsRow({ wallet, stats, enabled, balanceLamports, toggle, withdraw, busy }: {
   wallet?: string; stats?: AutoplayerStats; enabled?: boolean; toggle?: () => void; withdraw?: () => void; busy?: boolean;
+  balanceLamports?: number | null;
 }) {
   return (
     <tr>
       <th scope="row">{wallet === undefined ? "Total" : <code title={wallet}>{wallet}</code>}</th>
       <td>{enabled === undefined ? (wallet === undefined ? "—" : "Unmanaged") : enabled ? "Enabled" : "Disabled"}</td>
+      <td>{balanceLamports == null ? "—" : sol.format(balanceLamports / 1_000_000_000)}</td>
       <td>{stats?.confirmedEntries ?? 0}</td>
       <td>{stats?.completed ?? 0}</td>
       <td>{stats?.wins ?? 0} / {stats?.ties ?? 0} / {stats?.losses ?? 0}</td>
@@ -34,7 +37,8 @@ export function AutoplayersPage({ session, onSessionExpired }: { session: AdminS
   const [request, setRequest] = useState(0);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
-  const [count, setCount] = useState("");
+  const [mode, setMode] = useState<AutoplayerPolicy["mode"]>("solo_fallback");
+  const [count, setCount] = useState("1");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const [withdrawalWallet, setWithdrawalWallet] = useState<string>();
@@ -46,7 +50,8 @@ export function AutoplayersPage({ session, onSessionExpired }: { session: AdminS
     void readAutoplayers(controller.signal).then((value) => {
       if (!controller.signal.aborted) {
         setData(value);
-        setCount(String(value.perArena));
+        setMode(value.policy.mode);
+        setCount(value.policy.mode === "all_nonempty" ? String(value.policy.count) : "1");
       }
     }).catch((err: unknown) => {
       if (controller.signal.aborted) return;
@@ -73,14 +78,18 @@ export function AutoplayersPage({ session, onSessionExpired }: { session: AdminS
     }
   }
 
-  function saveCount() {
-    const value = Number(count);
-    if (count === "" || !Number.isInteger(value) || value < 0 || value > MAX_AUTOPLAYERS_PER_ARENA) return;
-    void runCommand({ type: "autoplayers.count.set", count: value });
-  }
+  const countValue = Number(count);
+  const validCount = Number.isInteger(countValue) && countValue >= 1 && countValue <= MAX_AUTOPLAYERS_PER_ARENA;
+  const policy: AutoplayerPolicy | undefined = mode !== "all_nonempty" ? { mode }
+    : validCount ? { mode, count: countValue } : undefined;
+  const changed = policy !== undefined && (policy.mode !== data?.policy.mode ||
+    (policy.mode === "all_nonempty" && data.policy.mode === "all_nonempty" && policy.count !== data.policy.count));
+  const help = mode === "off" ? "No Autoplayers are added to new games."
+    : mode === "solo_fallback" ? "Adds one Autoplayer at lobby close if exactly one human has paid."
+    : `Adds up to ${validCount ? countValue : "the limit"} at lobby close if at least one human has paid.`;
 
-  const wallets = new Map<string, { stats?: AutoplayerStats; enabled?: boolean }>();
-  for (const { walletAddress, enabled } of data?.registry ?? []) wallets.set(walletAddress, { enabled });
+  const wallets = new Map<string, { stats?: AutoplayerStats; enabled?: boolean; balanceLamports?: number | null }>();
+  for (const { walletAddress, enabled, balanceLamports } of data?.registry ?? []) wallets.set(walletAddress, { enabled, balanceLamports });
   for (const { walletAddress, stats } of data?.players ?? []) wallets.set(walletAddress, { ...wallets.get(walletAddress), stats });
 
   return (
@@ -98,14 +107,32 @@ export function AutoplayersPage({ session, onSessionExpired }: { session: AdminS
       </header>
       {failed && <p className="status-alert" role="alert">Could not load Autoplayer analytics. Refresh to retry.</p>}
       {data !== undefined && (
-        <form className="autoplayer-settings" onSubmit={(event) => { event.preventDefault(); void saveCount(); }}>
-          <label className="field">Autoplayers per arena
-            <input type="number" required min={0} max={MAX_AUTOPLAYERS_PER_ARENA} step={1} value={count}
-              disabled={loading || saving} onChange={(event) => setCount(event.target.value)} />
-          </label>
-          <button className="secondary-action" type="submit" disabled={loading || saving || count === String(data.perArena)}>
-            {saving ? "Saving…" : "Save"}
-          </button>
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          if (policy !== undefined && changed && !saving && !loading) void runCommand({ type: "autoplayers.policy.set", policy });
+        }}>
+          <div className="autoplayer-settings">
+            <label className="field">Autoplayer mode
+              <select value={mode} aria-describedby="autoplayer-mode-help" disabled={loading || saving}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value === "off" || value === "solo_fallback" || value === "all_nonempty") setMode(value);
+                }}>
+                <option value="off">Off</option>
+                <option value="solo_fallback">Solo fallback</option>
+                <option value="all_nonempty">All non-empty arenas</option>
+              </select>
+            </label>
+            {mode === "all_nonempty" && <label className="field">Max per arena
+              <input type="number" required min={1} max={MAX_AUTOPLAYERS_PER_ARENA} step={1} value={count}
+                disabled={loading || saving} onChange={(event) => setCount(event.target.value)} />
+            </label>}
+            <button className="secondary-action" type="submit" disabled={loading || saving || !changed}>
+              {saving ? "Saving…" : "Save"}
+            </button>
+            <span className="autoplayer-pool-count">{data.registry.filter(({ enabled }) => enabled).length} enabled / {data.registry.length} total</span>
+          </div>
+          <p id="autoplayer-mode-help" className="autoplayer-mode-help">{help}</p>
         </form>
       )}
       {saveError !== undefined && <p className="status-alert" role="alert">{saveError}</p>}
@@ -114,9 +141,9 @@ export function AutoplayersPage({ session, onSessionExpired }: { session: AdminS
           <div className="catalog-table-wrap" role="region" aria-label="Autoplayer performance table" tabIndex={0}>
             <table className="catalog-table autoplayer-table">
               <thead><tr>
-                <th scope="col">Wallet</th><th scope="col">Status</th><th scope="col">Entries</th><th scope="col">Games</th>
+                <th scope="col">Wallet</th><th scope="col">Status</th><th scope="col">Balance (SOL)</th><th scope="col">Entries</th><th scope="col">Games</th>
                 <th scope="col">Wins / Ties / Losses</th><th scope="col">Win rate</th>
-                <th scope="col" title="Confirmed payouts and refunds minus entries, known fees and entry-pass rent">Net (lamports)</th>
+                <th scope="col" title="Confirmed payouts and refunds minus entries, known fees and entry-pass rent">Match net (lamports)</th>
                 <th scope="col">Payouts pending</th><th scope="col">Payouts blocked</th>
                 <th scope="col">Actions</th>
               </tr></thead>
@@ -128,7 +155,7 @@ export function AutoplayersPage({ session, onSessionExpired }: { session: AdminS
                     toggle: () => void runCommand({ type: "autoplayers.enabled.set", walletAddress, enabled: !row.enabled }),
                     ...(row.enabled ? {} : { withdraw: () => setWithdrawalWallet(walletAddress) }),
                   })} />)}
-                {wallets.size === 0 && <tr><td colSpan={10}>No Autoplayers yet.</td></tr>}
+                {wallets.size === 0 && <tr><td colSpan={11}>No Autoplayers yet.</td></tr>}
               </tbody>
             </table>
           </div>

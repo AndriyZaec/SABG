@@ -25,6 +25,7 @@ import { payoutService } from "../payout/index.js";
 import type { Arena, ArenaCancelledReason, Cs2GameSnapshot, Cs2Match, IsoDateTime, PredictionRound, Series, Uuid } from "@arena/contracts";
 import { Cs2ArenaRuntime, type Cs2ArenaPersistence, type Cs2ArenaPlayerResult } from "./arena-runtime.js";
 import { finishArenaCancellation } from "./arena-cancellation.js";
+import { autoplayerCountForLobby } from "./autoplayer-policy.js";
 import { listCs2OpponentEntries, type Cs2OpponentEntry } from "./opponent-entry.js";
 import {
   initialCs2SeriesLifecycleState,
@@ -489,7 +490,7 @@ export class Cs2SeriesOrchestrator {
     const humans = paidEntries.filter(({ walletAddress }) => !previouslyAssigned.has(walletAddress));
     const firstOpen = opened.runtime.canSeatOpponent();
     if (arena.status === "lobby" && humans.length > 0 && firstOpen && opponentEntry !== undefined) {
-      const count = await settingsRepository.getCs2AutoplayersPerArena();
+      const count = autoplayerCountForLobby(await settingsRepository.getCs2AutoplayerPolicy(), humans.length);
       if (count > 0 || attempts.some(({ txFeeLamports }) => txFeeLamports === null)) {
         await opponentEntry.fill(arena, count, humans.map(({ walletAddress }) => walletAddress)).catch((err: unknown) => {
           logger.error({ err, arenaId: arena.id }, "cs2: Autoplayer entries could not be completed");

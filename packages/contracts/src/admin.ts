@@ -29,9 +29,15 @@ export interface AdminCatalogResponse {
 
 export const MAX_AUTOPLAYERS_PER_ARENA = 20;
 
+export type AutoplayerPolicy =
+  | { mode: "off" }
+  | { mode: "solo_fallback" }
+  | { mode: "all_nonempty"; count: number };
+
 export type AdminMutationCommand =
   | { type: "autopilot.set"; enabled: boolean }
   | { type: "autoplayers.count.set"; count: number }
+  | { type: "autoplayers.policy.set"; policy: AutoplayerPolicy }
   | { type: "autoplayers.create" }
   | { type: "autoplayers.enabled.set"; walletAddress: string; enabled: boolean }
   | { type: "autoplayers.withdraw"; walletAddress: string; quoteId: Uuid; treasuryAddress: string; lamports: number; feeLamports: number }
@@ -208,9 +214,9 @@ export interface AutoplayerStats {
 }
 
 export interface AdminAutoplayersResponse {
-  perArena: number;
+  policy: AutoplayerPolicy;
   canCreate: boolean;
-  registry: { walletAddress: string; enabled: boolean }[];
+  registry: { walletAddress: string; enabled: boolean; balanceLamports: number | null }[];
   totals: AutoplayerStats;
   players: { walletAddress: string; stats: AutoplayerStats }[];
 }

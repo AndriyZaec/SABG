@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
-import { MAX_AUTOPLAYERS_PER_ARENA } from "@arena/contracts";
+import type { AutoplayerPolicy } from "@arena/contracts";
+import { autoplayerPolicySchema, parseAutoplayerPolicy } from "../../cs2/autoplayer-policy.js";
 import { db } from "../client.js";
 import { settings } from "../schema.js";
 
@@ -9,17 +10,13 @@ export const CS2_ACTIVE_TOURNAMENT_SETTING = "cs2_active_tournament";
 export const CS2_AUTOPLAYERS_PER_ARENA_SETTING = "cs2_autoplayers_per_arena";
 
 export const settingsRepository = {
-  async getCs2AutoplayersPerArena(): Promise<number> {
+  async getCs2AutoplayerPolicy(): Promise<AutoplayerPolicy> {
     const [row] = await db.select({ value: settings.value }).from(settings).where(eq(settings.name, CS2_AUTOPLAYERS_PER_ARENA_SETTING));
-    if (row === undefined) return 1;
-    if (row.value === null || !/^\d+$/.test(row.value)) return 0;
-    const count = Number(row.value);
-    return count <= MAX_AUTOPLAYERS_PER_ARENA ? count : 0;
+    return parseAutoplayerPolicy(row?.value);
   },
 
-  async setCs2AutoplayersPerArena(count: number): Promise<void> {
-    if (!Number.isInteger(count) || count < 0 || count > MAX_AUTOPLAYERS_PER_ARENA) throw new RangeError("Invalid Autoplayer count");
-    const value = String(count);
+  async setCs2AutoplayerPolicy(policy: AutoplayerPolicy): Promise<void> {
+    const value = JSON.stringify(autoplayerPolicySchema.parse(policy));
     await db.insert(settings).values({ name: CS2_AUTOPLAYERS_PER_ARENA_SETTING, value })
       .onConflictDoUpdate({ target: settings.name, set: { value, updatedAt: new Date() } });
   },
