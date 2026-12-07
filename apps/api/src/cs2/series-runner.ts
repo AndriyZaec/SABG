@@ -208,6 +208,7 @@ export class Cs2SeriesRunner {
     this.stopPromise ??= (async () => {
       try {
         await this.poller.shutdown();
+        await this.orchestrator.waitForKickoff();
         this.orchestrator.stopOpponents();
         await this.writeQueue.drain();
       } finally {

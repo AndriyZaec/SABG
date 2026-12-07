@@ -68,6 +68,7 @@ export class Cs2SeriesOrchestrator {
   /** Set on restore until the first snapshot confirms map k is still the one being played. */
   private reconcilingCrashClosedMatch = false;
   private pendingCancellation: { matchIndex: number; reason: ArenaCancelledReason } | undefined;
+  private pendingKickoff: { matchIndex: number; now: IsoDateTime; ready: boolean; work: Promise<void> } | undefined;
 
   constructor(
     private readonly series: Series,
@@ -236,6 +237,7 @@ export class Cs2SeriesOrchestrator {
    * The caller stops polling first, so no poll races this.
    */
   async skip(): Promise<"skipped" | "refused"> {
+    if (this.pendingKickoff !== undefined) return "refused";
     // The poll that was in flight when polling paused may have ended the series already; don't overwrite that.
     if ((await seriesRepository.findById(this.series.id))?.status !== "active") {
       await seriesRepository.clearSkipRequested(this.series.id);
@@ -293,12 +295,17 @@ export class Cs2SeriesOrchestrator {
 
   /** Must be read before a poll can open the next arena. */
   currentBus(): MatchSignalBus | undefined {
-    return this.currentArena()?.bus;
+    const opened = this.currentArena();
+    return opened?.runtime.matchEndedDuringKickoff ? undefined : opened?.bus;
+  }
+
+  async waitForKickoff(): Promise<void> {
+    await this.pendingKickoff?.work;
   }
 
   async updateLiveScore(snapshot: Cs2GameSnapshot): Promise<void> {
     const opened = this.currentArena();
-    if (opened === undefined) return;
+    if (opened === undefined || opened.runtime.matchEndedDuringKickoff) return;
     await matchRepository.updateCs2TeamScores(opened.matchId, snapshot.teams);
   }
 
@@ -314,6 +321,20 @@ export class Cs2SeriesOrchestrator {
     if (this.pendingCancellation !== undefined) {
       const { matchIndex, reason } = this.pendingCancellation;
       await this.resumeCancellation(matchIndex, reason);
+    }
+    const kickoff = this.pendingKickoff;
+    if (kickoff !== undefined) {
+      if (!kickoff.ready) return;
+      if (snapshot?.hasLiveGame === true) {
+        const completedMaps = snapshot.teams[0].score + snapshot.teams[1].score;
+        if (completedMaps >= kickoff.matchIndex) {
+          await this.cancelArena(kickoff.matchIndex, "insufficient_players");
+          this.pendingKickoff = undefined;
+          throw new Cs2SeriesOvertakenError("The next map went live during Autoplayer entry");
+        }
+      }
+      await this.matchLiveDetected(kickoff.matchIndex, kickoff.now, true);
+      this.pendingKickoff = undefined;
     }
     // Score-only tracking is independent of the detached arena runtime and map-transition guards.
     if (snapshot?.mapScores !== undefined) await this.updateCancelledMapScores(snapshot.mapScores);
@@ -468,7 +489,7 @@ export class Cs2SeriesOrchestrator {
     return { matchId: match.id, arenaId: arena.id, runtime, bus, detached: false };
   }
 
-  private async matchLiveDetected(matchIndex: number, now: IsoDateTime): Promise<void> {
+  private async matchLiveDetected(matchIndex: number, now: IsoDateTime, fundingComplete = false): Promise<void> {
     const opened = this.arenasByMatchIndex.get(matchIndex);
     if (opened === undefined) return;
     await closeEntrySubmissions(opened.arenaId);
@@ -476,9 +497,14 @@ export class Cs2SeriesOrchestrator {
     if (release === undefined) throw new Error(`Arena ${opened.arenaId} is undergoing cancellation recovery`);
     let cancel: boolean;
     try {
-      cancel = await this.startArena(opened, matchIndex, now);
+      cancel = await this.startArena(opened, matchIndex, now, fundingComplete);
     } finally {
-      await release();
+      const kickoff = fundingComplete ? undefined : this.pendingKickoff;
+      if (kickoff !== undefined) {
+        kickoff.work = kickoff.work.finally(release).catch((err: unknown) => {
+          logger.error({ err, arenaId: opened.arenaId }, "cs2: Autoplayer kickoff failed");
+        }).then(() => { kickoff.ready = true; });
+      } else await release();
     }
     if (cancel) {
       await this.cancelArena(matchIndex, "insufficient_players");
@@ -487,7 +513,7 @@ export class Cs2SeriesOrchestrator {
   }
 
   /** Holds the cancellation lock until entry processing is done and the arena has a durable decision. */
-  private async startArena(opened: OpenedArena, matchIndex: number, now: IsoDateTime): Promise<boolean> {
+  private async startArena(opened: OpenedArena, matchIndex: number, now: IsoDateTime, fundingComplete: boolean): Promise<boolean> {
     const arena = await arenaRepository.findById(opened.arenaId);
     if (arena?.cancelledReason === "insufficient_players") {
       // Cancellation succeeded but a later write failed: retry without starting or paying the arena.
@@ -501,20 +527,21 @@ export class Cs2SeriesOrchestrator {
     }
     if (await arenaRepository.getCancellationIntent(arena.id) !== undefined) return true;
     const readPaid = async () => (await entryPassRepository.listByArenaId(opened.arenaId)).filter((pass) => pass.status === "paid");
-    let paidEntries = await readPaid();
+    const paidEntries = await readPaid();
     const opponentEntry = this.options.opponentEntry;
-    let attempts = arena.onchainArenaId === undefined && opponentEntry === undefined ? [] : await listCs2OpponentEntries(arena.id);
+    const attempts = arena.onchainArenaId === undefined && opponentEntry === undefined ? [] : await listCs2OpponentEntries(arena.id);
     const previouslyAssigned = new Set(attempts.map(({ walletAddress }) => walletAddress));
     const humans = paidEntries.filter(({ walletAddress }) => !previouslyAssigned.has(walletAddress));
     const firstOpen = opened.runtime.canSeatOpponent();
-    if (arena.status === "lobby" && humans.length > 0 && firstOpen && opponentEntry !== undefined) {
+    if (!fundingComplete && arena.status === "lobby" && humans.length > 0 && firstOpen && opponentEntry !== undefined) {
       const count = autoplayerCountForLobby(await settingsRepository.getCs2AutoplayerPolicy(), humans.length);
       if (count > 0 || attempts.some(({ txFeeLamports }) => txFeeLamports === null)) {
-        await opponentEntry.fill(arena, count, humans.map(({ walletAddress }) => walletAddress)).catch((err: unknown) => {
-          logger.error({ err, arenaId: arena.id }, "cs2: Autoplayer entries could not be completed");
-        });
-        attempts = await listCs2OpponentEntries(arena.id);
-        paidEntries = await readPaid();
+        opened.runtime.deferRoundResults();
+        this.pendingKickoff = {
+          matchIndex, now, ready: false,
+          work: opponentEntry.fill(arena, count, humans.map(({ walletAddress }) => walletAddress), () => opened.runtime.canSeatOpponent()),
+        };
+        return false;
       }
     }
     const assigned = new Set(attempts.map(({ walletAddress }) => walletAddress));
@@ -537,6 +564,7 @@ export class Cs2SeriesOrchestrator {
       opened.runtime.join(user.id, user.username, seat.purchasedAt);
       opened.runtime.enableOpponent(user.id);
     }
+    opened.runtime.resumeRoundResults();
     await matchRepository.setStatus(opened.matchId, "live");
     return false;
   }

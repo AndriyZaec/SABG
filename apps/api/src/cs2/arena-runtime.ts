@@ -5,6 +5,7 @@ import type {
   ArenaPlayerStatus,
   Cs2TeamIdentity,
   IsoDateTime,
+  MatchSignal,
   PendingPrediction,
   PredictionRound,
   RoundSurvivalRule,
@@ -115,14 +116,41 @@ export class Cs2ArenaRuntime implements ArenaRuntimeLike {
       }
       this.opponentScore = [{ teamId: a.teamId, score: a.score }, { teamId: b.teamId, score: b.score }];
     });
-    this.roundEngine.subscribeTo(options.bus);
+    options.bus.subscribe((signal) => this.applyRoundSignal(signal));
+  }
 
-    // Subscribe after the round engine so finalization sees the last settlement or void.
-    options.bus.subscribe((signal) => {
-      if (signal.kind !== "cs2_match_end") return;
+  private deferredRoundResults: MatchSignal[] | undefined;
+  private deferredMatchEnded = false;
+
+  deferRoundResults(): void {
+    this.deferredRoundResults ??= [];
+  }
+
+  get matchEndedDuringKickoff(): boolean {
+    return this.deferredMatchEnded;
+  }
+
+  resumeRoundResults(): void {
+    const deferred = this.deferredRoundResults;
+    this.deferredRoundResults = undefined;
+    this.deferredMatchEnded = false;
+    for (const signal of deferred ?? []) this.applyRoundSignal(signal);
+  }
+
+  private applyRoundSignal(signal: MatchSignal): void {
+    if (this.deferredRoundResults !== undefined) {
+      if (this.deferredMatchEnded) return;
+      if (signal.kind === "cs2_round_end" || signal.kind === "cs2_match_end") {
+        this.deferredRoundResults.push(signal);
+        this.deferredMatchEnded = signal.kind === "cs2_match_end";
+        return;
+      }
+    }
+    this.roundEngine.apply(signal);
+    if (signal.kind === "cs2_match_end") {
       this.leaderboardService.finalize();
       this.flushFinishIfPending();
-    });
+    }
   }
 
   openRoundOne(
@@ -137,7 +165,7 @@ export class Cs2ArenaRuntime implements ArenaRuntimeLike {
   }
 
   canSeatOpponent(): boolean {
-    return this.winners === undefined && this.roundEngine.roundsByNumber.get(1)?.status === "open";
+    return !this.deferredMatchEnded && this.winners === undefined && this.roundEngine.roundsByNumber.get(1)?.status === "open";
   }
 
   enableOpponent(userId: Uuid): void {

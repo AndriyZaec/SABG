@@ -607,7 +607,8 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     { humans: 2, policy: { mode: "solo_fallback" } as const, expected: 0 },
     { humans: 1, policy: { mode: "all_nonempty", count: 2 } as const, expected: 2 },
     { humans: 2, policy: { mode: "all_nonempty", count: 2 } as const, expected: 2 },
-  ])("applies the automatic entry setting ($humans humans, $policy.mode)", async ({ humans, policy, expected }) => {
+    { humans: 2, policy: { mode: "all_nonempty", count: 2 } as const, expected: 0, lockDuringFunding: true },
+  ])("applies the automatic entry setting ($humans humans, $policy.mode, lock $lockDuringFunding)", async ({ humans, policy, expected, lockDuringFunding }) => {
     const at = clockFrom(new Date(Date.now() + 95 * 60 * MIN).toISOString());
     const series = await seriesRepository.upsertByGridSeriesId(`int-test-${randomUUID()}`, {
       format: 3, scheduledStartTime: new Date(at(0)),
@@ -616,7 +617,11 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     const teams = await synchronizeTestTeams(series.id);
     const writeQueue = new WriteQueue();
     const opponents: string[] = [];
-    const fill = vi.fn(async ({ id }: { id: string }, count: number) => {
+    let finishFunding: () => void = () => undefined;
+    const fundingGate = new Promise<void>((resolve) => { finishFunding = resolve; });
+    const fill = vi.fn(async ({ id }: { id: string }, count: number, _humanWallets: readonly string[], canFund: () => boolean) => {
+      if (lockDuringFunding) await fundingGate;
+      if (!canFund()) return;
       for (let i = 0; i < count; i++) {
         const walletAddress = `opponent-test-${randomUUID()}`;
         const opponent = await userRepository.upsertByWallet(walletAddress, "Test opponent");
@@ -646,13 +651,26 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
       arenaIds.push(arena.id);
       for (let i = 0; i < humans; i++) await addPaidPass(arena.id);
       await orchestrator.poll(snapshot(teams, { hasLiveGame: true }), at(0));
+      if (lockDuringFunding) {
+        expect((await arenaRepository.findById(arena.id))?.status).toBe("lobby");
+        orchestrator.currentBus()?.publish({ kind: "cs2_round_lock", roundNumber: 1, timestamp: at(0) });
+        expect(runtime?.currentRound).toMatchObject({ roundNumber: 1, status: "locked" });
+        await orchestrator.poll(snapshot(teams, { hasLiveGame: true }), at(0));
+        finishFunding();
+      }
+      if (expected > 0 || lockDuringFunding) {
+        await orchestrator.waitForKickoff();
+        await orchestrator.poll(snapshot(teams, { hasLiveGame: true }), at(0));
+      }
 
       const paidSeats = humans + expected;
-      expect(fill).toHaveBeenCalledTimes(Number(expected > 0));
+      expect(fill).toHaveBeenCalledTimes(Number(expected > 0 || Boolean(lockDuringFunding)));
       expect((await arenaRepository.findById(arena.id))?.status).toBe(paidSeats < 2 ? "cancelled" : "live");
       for (const userId of opponents) expect(runtime?.statusFor(userId)).toBe("active");
       expect(await entryPassRepository.listByArenaId(arena.id)).toHaveLength(paidSeats);
     } finally {
+      finishFunding();
+      await orchestrator.waitForKickoff();
       readPolicy.mockRestore();
       orchestrator.stopOpponents();
       await writeQueue.drain();

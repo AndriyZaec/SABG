@@ -18,7 +18,7 @@ const DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const MAX_ENTRY_LAMPORTS = 100_000_000;
 
 export interface Cs2OpponentEntry {
-  fill(arena: Arena, count: number, humanWallets: readonly string[]): Promise<void>;
+  fill(arena: Arena, count: number, humanWallets: readonly string[], canFund: () => boolean): Promise<void>;
 }
 
 type Attempt = typeof cs2OpponentEntries.$inferSelect;
@@ -116,7 +116,7 @@ export function createDevnetOpponentEntry(): Cs2OpponentEntry {
     }
   }
   return {
-    async fill(arena, count, humanWallets) {
+    async fill(arena, count, humanWallets, canFund) {
       const { onchainArenaId } = arena;
       if (arena.status !== "lobby" || onchainArenaId === undefined || humanWallets.length === 0 ||
           arena.entryFeeLamports <= 0 || arena.entryFeeLamports > MAX_ENTRY_LAMPORTS) return;
@@ -124,7 +124,7 @@ export function createDevnetOpponentEntry(): Cs2OpponentEntry {
       const previous = await listCs2OpponentEntries(arena.id);
       const key = readAutoplayerWrappingKey();
       try {
-        if (count > 0 && key !== undefined && previous.length === 0) {
+        if (count > 0 && key !== undefined && previous.length === 0 && canFund()) {
           const wallets = (await autoplayerRepository.list()).filter((wallet) => wallet.enabled && !humanWallets.includes(wallet.walletAddress));
           const funded: string[] = [];
           if (wallets.length > 0) {
@@ -155,7 +155,10 @@ export function createDevnetOpponentEntry(): Cs2OpponentEntry {
                 arenaId: arena.id, userId: user.id, walletAddress: address,
                 signature: bs58.encode(transaction.signature), entryFeeLamports: arena.entryFeeLamports,
               }).onConflictDoNothing().returning({ signature: cs2OpponentEntries.signature });
-              if (saved !== undefined) {
+              if (saved !== undefined && !canFund()) {
+                // We can discard the intent only when we know it was never submitted.
+                await db.delete(cs2OpponentEntries).where(eq(cs2OpponentEntries.signature, saved.signature));
+              } else if (saved !== undefined) {
                 // Match buildBuyEntryTx's blockhash commitment; seating still waits for finality below.
                 await connection.sendRawTransaction(transaction.serialize(), { maxRetries: 0, preflightCommitment: "confirmed" });
               }
