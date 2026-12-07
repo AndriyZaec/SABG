@@ -225,6 +225,41 @@
       "when": 1795463610481,
       "tag": "0031_payout_skip_reason",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796648836394,
+      "tag": "0032_cs2_opponent_entry",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796652362215,
+      "tag": "0033_cs2_autoplayer_registry",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796652720109,
+      "tag": "0034_cs2_autoplayer_reservations",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796653252863,
+      "tag": "0035_cs2_autoplayer_withdrawals",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796658814692,
+      "tag": "0036_cs2_cancellation_intent",
+      "breakpoints": true
     }
   ]
 }

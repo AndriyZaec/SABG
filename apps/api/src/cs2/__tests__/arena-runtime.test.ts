@@ -119,6 +119,35 @@ function buildRuntime(playerIds: Uuid[], questionProvider?: Cs2QuestionProvider,
 }
 
 describe("Cs2ArenaRuntime — elimination wiring", () => {
+  it("submits through the normal store while open and drops a pending answer when the window locks", () => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const { runtime, bus } = buildRuntime([PLAYER_YES, PLAYER_NO], fakeProvider());
+      runtime.openRoundOne("t0");
+      expect(runtime.canSeatOpponent()).toBe(true);
+      runtime.enableOpponent(PLAYER_YES);
+      runtime.enableOpponent(PLAYER_NO);
+      const first = runtime.currentRound!;
+      vi.advanceTimersByTime(750);
+      expect(runtime.answerFor(PLAYER_YES, first.id)).toBe("yes");
+      expect(runtime.answerFor(PLAYER_NO, first.id)).toBe("yes");
+      bus.publish({ kind: "cs2_snapshot", snapshot: snapshot(0, 0), timestamp: "t1" });
+      bus.publish({ kind: "cs2_round_lock", roundNumber: 1, timestamp: "t1" });
+      expect(runtime.canSeatOpponent()).toBe(false);
+      bus.publish({ kind: "cs2_round_end", roundNumber: 1, snapshot: snapshot(1, 0), timestamp: "t2" });
+      const second = runtime.currentRound!;
+      bus.publish({ kind: "cs2_round_lock", roundNumber: 2, timestamp: "t2" });
+      vi.advanceTimersByTime(750);
+      expect(runtime.answerFor(PLAYER_YES, second.id)).toBeUndefined();
+      expect(runtime.answerFor(PLAYER_NO, second.id)).toBeUndefined();
+      runtime.stopOpponent();
+    } finally {
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([false, true])("keeps incorrect answerers active across no-correct rounds, without forgiving AFK (AFK: %s)", (afk) => {
     const players = Array.from({ length: 5 }, (_, i) => `00000000-0000-0000-0000-00000000000${i + 1}`);
     const answerers = afk ? players.slice(0, 4) : players;

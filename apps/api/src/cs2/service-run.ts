@@ -15,6 +15,9 @@ import { startScheduler, stopScheduler, type Scheduler } from "../scheduler/inde
 import { Cs2Autopilot, createCs2AutopilotDeps, registerCs2AutopilotJobs } from "./autopilot.js";
 import { cs2CatalogConfig } from "./catalog-config.js";
 import { cs2Config } from "./config/env.js";
+import { createDevnetOpponentEntry } from "./opponent-entry.js";
+import { readAutoplayerWrappingKey } from "./autoplayer-vault.js";
+import { onchainConfig } from "../onchain/config.js";
 
 const CS2_ENTRY_FEE_LAMPORTS = 100_000_000; // 0.1 SOL
 
@@ -60,6 +63,10 @@ async function main(): Promise<void> {
   try {
     await checkDatabaseConnection();
     await settingsRepository.bootstrapActiveCs2TournamentId(cs2CatalogConfig.tournamentIds);
+    const wrappingKey = readAutoplayerWrappingKey();
+    const enableAutoplayers = wrappingKey !== undefined && onchainConfig.enabled;
+    wrappingKey?.fill(0);
+    const opponentEntry = enableAutoplayers ? createDevnetOpponentEntry() : undefined;
     if (abortController.signal.aborted) return;
     gatewayServer = createGatewayServer({
       runtimeConfig: { gameSource: "catalog", sourceLabel: "CS2 SCHEDULE" },
@@ -73,6 +80,7 @@ async function main(): Promise<void> {
       writeQueue,
       entryFeeLamports: CS2_ENTRY_FEE_LAMPORTS,
       rawRecordingEnabled: cs2Config.rawRecordingEnabled,
+      ...(opponentEntry === undefined ? {} : { opponentEntry }),
       onArenaFinished: () => queueLeaderboardRecompute?.(),
     }));
     await listenHttpServer(gatewayServer.httpServer, cs2Config.gatewayPort, abortController.signal);

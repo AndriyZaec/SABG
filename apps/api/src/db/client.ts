@@ -17,6 +17,7 @@ const queryClient = postgres(databaseUrl);
 const FIXTURE_RUNTIME_LOCK_NAMESPACE = 1_397_315_407;
 const CS2_SERIES_RUNTIME_LOCK_NAMESPACE = 1_397_315_408;
 const PAYOUT_LOCK_NAMESPACE = 1_397_315_410;
+const ARENA_CANCELLATION_LOCK_NAMESPACE = 1_397_315_411;
 export const OPERATOR_MUTATION_LOCK_ID = 1_397_315_409;
 
 export type ReleaseDatabaseLock = () => Promise<void>;
@@ -80,10 +81,18 @@ export async function tryAcquireFixtureRuntimeLock(
 export async function tryAcquireSeriesRuntimeLock(
   gridSeriesId: string,
 ): Promise<ReleaseDatabaseLock | undefined> {
+  return tryAcquireHashedLock(CS2_SERIES_RUNTIME_LOCK_NAMESPACE, gridSeriesId);
+}
+
+export function tryAcquireArenaCancellationLock(arenaId: string): Promise<ReleaseDatabaseLock | undefined> {
+  return tryAcquireHashedLock(ARENA_CANCELLATION_LOCK_NAMESPACE, arenaId);
+}
+
+async function tryAcquireHashedLock(namespace: number, key: string): Promise<ReleaseDatabaseLock | undefined> {
   const connection = await queryClient.reserve();
   try {
     const [row] = await connection<{ acquired: boolean }[]>`
-      select pg_try_advisory_lock(${CS2_SERIES_RUNTIME_LOCK_NAMESPACE}, hashtext(${gridSeriesId})) as acquired
+      select pg_try_advisory_lock(${namespace}, hashtext(${key})) as acquired
     `;
     if (!row?.acquired) {
       connection.release();
@@ -100,7 +109,7 @@ export async function tryAcquireSeriesRuntimeLock(
     released = true;
     try {
       await connection`
-        select pg_advisory_unlock(${CS2_SERIES_RUNTIME_LOCK_NAMESPACE}, hashtext(${gridSeriesId}))
+        select pg_advisory_unlock(${namespace}, hashtext(${key}))
       `;
     } finally {
       connection.release();

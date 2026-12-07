@@ -48,9 +48,9 @@ export async function submitEntryTx(signedTxBase64: string): Promise<string> {
   return submitSignedEntry(signedTxBase64);
 }
 
-export async function cancelArenaOnchain(onchainArenaId: number): Promise<void> {
+export async function cancelArenaOnchain(onchainArenaId: number): Promise<number> {
   const { cancelArenaOnchain: cancel } = await import("./arena-program.js");
-  await cancel(onchainArenaId);
+  return cancel(onchainArenaId);
 }
 
 export async function refundArenaEntryOnchain(onchainArenaId: number, playerAddress: string): Promise<void> {

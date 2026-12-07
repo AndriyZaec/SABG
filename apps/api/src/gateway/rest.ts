@@ -188,7 +188,7 @@ export function createRestRouter(runtimeLookup: ArenaRuntimeLookup): RouterType 
         notFound(res, "Arena not found");
         return;
       }
-      if (arena.status !== "lobby") {
+      if (arena.status !== "lobby" || await arenaRepository.getCancellationIntent(arenaId) !== undefined) {
         res.status(409).json({ error: "arena_not_joinable", message: "Arena has already started or finished" });
         return;
       }
@@ -241,7 +241,7 @@ export function createRestRouter(runtimeLookup: ArenaRuntimeLookup): RouterType 
         notFound(res, "Arena not found");
         return;
       }
-      if (arena.status !== "lobby") {
+      if (arena.status !== "lobby" || await arenaRepository.getCancellationIntent(arenaId) !== undefined) {
         res.status(409).json({ error: "arena_not_joinable", message: "Arena has already started or finished" });
         return;
       }
@@ -297,7 +297,7 @@ export function createRestRouter(runtimeLookup: ArenaRuntimeLookup): RouterType 
 
       // Kickoff waits for accepted submissions to finish payment and DB seating.
       const runtime = runtimeLookup.getRuntime(arenaId);
-      const joinable = arena.status === "lobby";
+      const joinable = arena.status === "lobby" && await arenaRepository.getCancellationIntent(arenaId) === undefined;
       if (!joinable) {
         res.status(409).json({ error: "arena_not_joinable", message: "Arena is no longer joinable" });
         return;

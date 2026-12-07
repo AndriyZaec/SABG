@@ -38,6 +38,8 @@ function mockControl() {
     status: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     catalog: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     leaderboard: vi.fn().mockResolvedValue({ status: 200, body: { scopes: [], competitions: [] } }),
+    autoplayers: vi.fn().mockResolvedValue({ status: 200, body: { players: [] } }),
+    autoplayerWithdrawal: vi.fn().mockResolvedValue({ status: 200, body: { status: "blocked", reason: "No balance" } }),
     discovery: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     inspect: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     audit: vi.fn().mockResolvedValue({ status: 200, body: {} }),
@@ -99,6 +101,21 @@ describe("admin control proxy", () => {
     expect(accepted.headers.get("x-request-id")).toBe("b87cff24-2c6d-485e-902b-9b9c7396f67c");
     expect(control.mutate).toHaveBeenCalledWith(command, { id: "1234", login: "operator" });
     expect(await accepted.json()).toEqual({ status: "refused", reason: "Another tournament publication is running" });
+  });
+
+  it("only proxies Autoplayer analytics for an authenticated operator", async () => {
+    const control = mockControl();
+    const origin = await start(control);
+    const url = `${origin}/api/control/autoplayers`;
+
+    expect((await fetch(url)).status).toBe(401);
+    expect(control.autoplayers).not.toHaveBeenCalled();
+
+    const session = createOperatorSession("1234", "operator");
+    const cookie = `${SESSION_COOKIE}=${sealSession(session, config.sessionSecret)}`;
+    const response = await fetch(url, { headers: { cookie } });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ players: [] });
   });
 
   it("proxies the leaderboard read only for a signed-in operator", async () => {

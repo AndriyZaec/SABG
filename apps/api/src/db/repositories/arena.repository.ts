@@ -1,11 +1,15 @@
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Arena, ArenaCancelledReason, ArenaMode, Uuid, WalletAddress } from "@arena/contracts";
 import { db } from "../client.js";
-import { arenas, entryPasses } from "../schema.js";
+import { arenas, cs2OpponentEntries, entryPasses } from "../schema.js";
 import { arenaRowToEntity } from "../mappers.js";
 import { maybeProvisionArena } from "../../onchain/index.js";
 
 const PLACEHOLDER_ESCROW: WalletAddress = "ArEnAEscrowPDA11111111111111111111111111";
+const abandonedOpponentPayment = (before: Date) => sql`(
+  select max(${cs2OpponentEntries.createdAt}) from ${cs2OpponentEntries}
+  where ${cs2OpponentEntries.arenaId} = ${arenas.id}
+) < ${before.toISOString()}::timestamptz`;
 
 export const arenaRepository = {
   async findById(id: Uuid): Promise<Arena | undefined> {
@@ -54,7 +58,7 @@ export const arenaRepository = {
       const [row] = await tx.select().from(arenas).where(eq(arenas.id, id)).for("update");
       if (!row) throw new Error(`Arena ${id} not found during on-chain provisioning`);
       if (row.onchainArenaId != null) return arenaRowToEntity(row);
-      if (row.status !== "lobby") throw new Error(`Arena ${id} is no longer in lobby`);
+      if (row.status !== "lobby" || row.cancellationIntent !== null) throw new Error(`Arena ${id} is no longer in lobby`);
 
       const onchain = await maybeProvisionArena(row.entryFeeLamports, row.id);
       if (!onchain) return arenaRowToEntity(row);
@@ -92,7 +96,7 @@ export const arenaRepository = {
     const [row] = await db
       .update(arenas)
       .set({ status: "live" })
-      .where(and(eq(arenas.id, id), inArray(arenas.status, ["lobby", "live"])))
+      .where(and(eq(arenas.id, id), inArray(arenas.status, ["lobby", "live"]), isNull(arenas.cancellationIntent)))
       .returning();
     return row ? arenaRowToEntity(row) : undefined;
   },
@@ -106,10 +110,42 @@ export const arenaRepository = {
     return row ? arenaRowToEntity(row) : undefined;
   },
 
+  async getCancellationIntent(id: Uuid): Promise<ArenaCancelledReason | undefined> {
+    const [row] = await db.select({ reason: arenas.cancellationIntent }).from(arenas).where(eq(arenas.id, id));
+    return row?.reason ?? undefined;
+  },
+
+  async requestCancellation(id: Uuid, reason: ArenaCancelledReason): Promise<ArenaCancelledReason | undefined> {
+    const [row] = await db.update(arenas)
+      .set({ cancellationIntent: sql`coalesce(${arenas.cancellationIntent}, ${reason})` })
+      .where(and(eq(arenas.id, id), eq(arenas.status, "lobby")))
+      .returning({ reason: arenas.cancellationIntent });
+    return row?.reason ?? undefined;
+  },
+
+  async listPendingCancellationIds(limit: number, abandonedBefore: Date): Promise<Uuid[]> {
+    const rows = await db.select({ id: arenas.id }).from(arenas)
+      .where(and(eq(arenas.status, "lobby"), or(isNotNull(arenas.cancellationIntent), abandonedOpponentPayment(abandonedBefore))))
+      .orderBy(asc(arenas.updatedAt), asc(arenas.id)).limit(limit);
+    return rows.map(({ id }) => id);
+  },
+
+  async requestCancellationForAbandonedEntry(id: Uuid, before: Date): Promise<ArenaCancelledReason | undefined> {
+    const [row] = await db.update(arenas).set({ cancellationIntent: "insufficient_players" })
+      .where(and(eq(arenas.id, id), eq(arenas.status, "lobby"), isNull(arenas.cancellationIntent), abandonedOpponentPayment(before)))
+      .returning({ reason: arenas.cancellationIntent });
+    return row?.reason ?? undefined;
+  },
+
+  async touchCancellationIntent(id: Uuid): Promise<void> {
+    await db.update(arenas).set({ updatedAt: new Date() })
+      .where(and(eq(arenas.id, id), eq(arenas.status, "lobby")));
+  },
+
   async cancelIfLobby(id: Uuid, reason: ArenaCancelledReason): Promise<Arena | undefined> {
     const [row] = await db
       .update(arenas)
-      .set({ status: "cancelled", cancelledReason: reason })
+      .set({ status: "cancelled", cancelledReason: reason, cancellationIntent: null })
       .where(and(eq(arenas.id, id), eq(arenas.status, "lobby")))
       .returning();
     return row ? arenaRowToEntity(row) : undefined;

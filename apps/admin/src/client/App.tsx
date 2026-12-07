@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, NavLink, Route, Routes } from "react-router-do
 import type { AdminSessionResponse } from "../shared/session.js";
 import { logout, readSession } from "./api.js";
 import { AuditPage } from "./AuditPage.js";
+import { AutoplayersPage } from "./AutoplayersPage.js";
 import { CatalogPage } from "./CatalogPage.js";
 import { LeaderboardPage } from "./LeaderboardPage.js";
 import { OverviewPage } from "./OverviewPage.js";
@@ -20,6 +21,7 @@ const routes = [
   { path: "/catalog", label: "Catalog", detail: "Series controls" },
   { path: "/publish", label: "Publish", detail: "Tournament switch" },
   { path: "/leaderboard", label: "Leaderboard", detail: "Player scopes" },
+  { path: "/autoplayers", label: "Autoplayers", detail: "Performance" },
   { path: "/audit", label: "Audit", detail: "Operator history" },
 ] as const;
 
@@ -127,6 +129,7 @@ function Shell({ session, onSignedOut }: { session: AdminSessionResponse; onSign
               <Route path="/catalog" element={<CatalogPage session={session} onSessionExpired={onSignedOut} control={control} />} />
               <Route path="/publish" element={<PublishPage session={session} onSessionExpired={onSignedOut} control={control} />} />
               <Route path="/leaderboard" element={<LeaderboardPage session={session} onSessionExpired={onSignedOut} />} />
+              <Route path="/autoplayers" element={<AutoplayersPage session={session} onSessionExpired={onSignedOut} />} />
               <Route path="/audit" element={<AuditPage onSessionExpired={onSignedOut} />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

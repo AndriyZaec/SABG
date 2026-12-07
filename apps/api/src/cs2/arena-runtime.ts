@@ -5,6 +5,7 @@ import type {
   ArenaPlayerStatus,
   Cs2TeamIdentity,
   IsoDateTime,
+  MatchSignal,
   PendingPrediction,
   PredictionRound,
   RoundSurvivalRule,
@@ -23,6 +24,7 @@ import { applyRoundOutcome, type PlayerResultEvent } from "../settlement/apply-o
 import { resolveClassicRound } from "../settlement/classic-outcome.js";
 import { Cs2RoundEngine, type Cs2RoundLifecycleEvent } from "./round-engine.js";
 import type { Cs2QuestionProvider } from "./question-provider.js";
+import { decideCs2OpponentAnswer, type Cs2OpponentContext } from "./opponent-strategy.js";
 
 /** A player's final result in the arena, stored for cross-arena leaderboards. */
 export interface Cs2ArenaPlayerResult {
@@ -75,6 +77,10 @@ export class Cs2ArenaRuntime implements ArenaRuntimeLike {
   private pendingWinners: Uuid[] | undefined;
   private winners: Uuid[] | undefined;
   private matchLiveDetectedAt: IsoDateTime | undefined;
+  private readonly opponentIds = new Set<Uuid>();
+  private readonly opponentTimers = new Map<Uuid, ReturnType<typeof setTimeout>>();
+  private opponentScore: Cs2OpponentContext["score"];
+  private readonly opponentHistory: Cs2OpponentContext["completedRounds"][number][] = [];
 
   constructor(options: Cs2ArenaRuntimeOptions) {
     this.matchId = options.matchId;
@@ -99,14 +105,52 @@ export class Cs2ArenaRuntime implements ArenaRuntimeLike {
       isArenaFinished: () => this.winners !== undefined,
       onTransition: (event) => this.onRoundTransition(event),
     });
-    this.roundEngine.subscribeTo(options.bus);
-
-    // Subscribe after the round engine so finalization sees the last settlement or void.
     options.bus.subscribe((signal) => {
-      if (signal.kind !== "cs2_match_end") return;
+      if (signal.kind !== "cs2_round_end" || this.opponentIds.size === 0) return;
+      const [a, b] = signal.snapshot.teams;
+      const previous = this.opponentScore;
+      const deltaA = a.score - (previous?.find((t) => t.teamId === a.teamId)?.score ?? 0);
+      const deltaB = b.score - (previous?.find((t) => t.teamId === b.teamId)?.score ?? 0);
+      if ((deltaA === 1 && deltaB === 0) || (deltaA === 0 && deltaB === 1)) {
+        this.opponentHistory.push({ roundNumber: signal.roundNumber, winnerTeamId: deltaA === 1 ? a.teamId : b.teamId });
+      }
+      this.opponentScore = [{ teamId: a.teamId, score: a.score }, { teamId: b.teamId, score: b.score }];
+    });
+    options.bus.subscribe((signal) => this.applyRoundSignal(signal));
+  }
+
+  private deferredRoundResults: MatchSignal[] | undefined;
+  private deferredMatchEnded = false;
+
+  deferRoundResults(): void {
+    this.deferredRoundResults ??= [];
+  }
+
+  get matchEndedDuringKickoff(): boolean {
+    return this.deferredMatchEnded;
+  }
+
+  resumeRoundResults(): void {
+    const deferred = this.deferredRoundResults;
+    this.deferredRoundResults = undefined;
+    this.deferredMatchEnded = false;
+    for (const signal of deferred ?? []) this.applyRoundSignal(signal);
+  }
+
+  private applyRoundSignal(signal: MatchSignal): void {
+    if (this.deferredRoundResults !== undefined) {
+      if (this.deferredMatchEnded) return;
+      if (signal.kind === "cs2_round_end" || signal.kind === "cs2_match_end") {
+        this.deferredRoundResults.push(signal);
+        this.deferredMatchEnded = signal.kind === "cs2_match_end";
+        return;
+      }
+    }
+    this.roundEngine.apply(signal);
+    if (signal.kind === "cs2_match_end") {
       this.leaderboardService.finalize();
       this.flushFinishIfPending();
-    });
+    }
   }
 
   openRoundOne(
@@ -118,6 +162,45 @@ export class Cs2ArenaRuntime implements ArenaRuntimeLike {
 
   onMatchLiveDetected(timestamp: IsoDateTime): void {
     this.matchLiveDetectedAt ??= timestamp;
+  }
+
+  canSeatOpponent(): boolean {
+    return !this.deferredMatchEnded && this.winners === undefined && this.roundEngine.roundsByNumber.get(1)?.status === "open";
+  }
+
+  enableOpponent(userId: Uuid): void {
+    if (this.opponentIds.has(userId) || this.statusFor(userId) !== "active") return;
+    this.opponentIds.add(userId);
+    const open = [...this.roundEngine.roundsByNumber.values()].find((round) => round.status === "open");
+    if (open !== undefined) this.scheduleOpponentAnswer(open, userId);
+  }
+
+  stopOpponent(): void {
+    this.opponentIds.clear();
+    this.clearOpponentTimers();
+  }
+
+  private clearOpponentTimers(): void {
+    for (const timer of this.opponentTimers.values()) clearTimeout(timer);
+    this.opponentTimers.clear();
+  }
+
+  private scheduleOpponentAnswer(round: PredictionRound, userId: Uuid): void {
+    const question = round.settlementCondition;
+    if (this.statusFor(userId) !== "active" || question.discipline !== "cs2") return;
+    if (this.answerFor(userId, round.id) !== undefined) return;
+    clearTimeout(this.opponentTimers.get(userId));
+    const { answer, delayMs } = decideCs2OpponentAnswer({
+      question,
+      ...(this.opponentScore === undefined ? {} : { score: this.opponentScore }),
+      completedRounds: this.opponentHistory,
+    }, Math.random);
+    const timer = setTimeout(() => {
+      this.opponentTimers.delete(userId);
+      if (this.answerFor(userId, round.id) === undefined) this.submitAnswer(userId, round.id, answer);
+    }, delayMs);
+    timer.unref();
+    this.opponentTimers.set(userId, timer);
   }
 
   get currentRound(): PredictionRound | undefined {
@@ -193,8 +276,10 @@ export class Cs2ArenaRuntime implements ArenaRuntimeLike {
       case "open":
         this.persistence?.upsertRound(event.round);
         this.broadcaster?.broadcast(this.arenaId, { type: "round.open", round: event.round });
+        for (const userId of this.opponentIds) this.scheduleOpponentAnswer(event.round, userId);
         return;
       case "lock":
+        this.clearOpponentTimers();
         this.handleLock(event.roundId, event.roundNumber);
         return;
       case "settle":
@@ -329,6 +414,7 @@ export class Cs2ArenaRuntime implements ArenaRuntimeLike {
     const winners = this.pendingWinners;
     this.pendingWinners = undefined;
     this.winners = winners;
+    this.stopOpponent();
 
     // A winner can be decided before GRID removes the map; stop the in-flight round.
     this.roundEngine.voidRemaining();

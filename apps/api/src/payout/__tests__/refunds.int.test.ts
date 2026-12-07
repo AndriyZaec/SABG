@@ -3,14 +3,17 @@ import dotenv from "dotenv";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Arena } from "@arena/contracts";
+import { Connection, Keypair } from "@solana/web3.js";
+import { BN } from "@coral-xyz/anchor";
 
 dotenv.config();
 
 const RUN = Boolean(process.env["DATABASE_URL"]);
 
-const onchainMocks = vi.hoisted(() => ({ refundArenaEntryOnchain: vi.fn() }));
+const onchainMocks = vi.hoisted(() => ({ cancelArenaOnchain: vi.fn(), refundArenaEntryOnchain: vi.fn() }));
 vi.mock("../../onchain/index.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../onchain/index.js")>()),
+  cancelArenaOnchain: onchainMocks.cancelArenaOnchain,
   refundArenaEntryOnchain: onchainMocks.refundArenaEntryOnchain,
 }));
 
@@ -38,6 +41,7 @@ describe.skipIf(!RUN)("processPendingRefunds (integration, requires DATABASE_URL
   });
 
   beforeEach(() => {
+    onchainMocks.cancelArenaOnchain.mockReset().mockResolvedValue(42);
     onchainMocks.refundArenaEntryOnchain.mockReset();
     onchainMocks.refundArenaEntryOnchain.mockResolvedValue(undefined);
   });
@@ -108,6 +112,74 @@ describe.skipIf(!RUN)("processPendingRefunds (integration, requires DATABASE_URL
       passes.map((pass) => pass.walletAddress).sort(),
     );
     expect(await arenaRepository.findById(arenaId)).toMatchObject({ prizePoolLamports: 0, activePlayersCount: 0 });
+  });
+
+  it("resumes a persisted cancellation and refunds once Solana recovers, without a match runner", async () => {
+    const onchainArenaId = 902_000_000 + Math.floor(Math.random() * 1_000_000);
+    const { arenaId, passes } = await seedArena("lobby", onchainArenaId, 1);
+    await arenaRepository.requestCancellation(arenaId, "insufficient_players");
+    onchainMocks.cancelArenaOnchain.mockRejectedValueOnce(new Error("RPC unavailable"));
+
+    await processPendingRefunds();
+    expect(await arenaRepository.getCancellationIntent(arenaId)).toBe("insufficient_players");
+    expect(await passStatuses(arenaId)).toEqual(["paid"]);
+    expect(onchainCallsFor({ onchainArenaId })).toHaveLength(0);
+
+    await processPendingRefunds();
+    expect(await arenaRepository.findById(arenaId)).toMatchObject({
+      status: "cancelled", cancelledReason: "insufficient_players", prizePoolLamports: 0,
+    });
+    expect(await arenaRepository.getCancellationIntent(arenaId)).toBeUndefined();
+    expect(await passStatuses(arenaId)).toEqual(["refunded"]);
+    expect(onchainCallsFor({ onchainArenaId })).toEqual([[onchainArenaId, passes[0]!.walletAddress]]);
+  });
+
+  it("refunds an abandoned Autoplayer entry from its finalized pass without transaction history", async () => {
+    const onchainArenaId = 903_000_000 + Math.floor(Math.random() * 1_000_000);
+    const { arenaId } = await seedArena("lobby", onchainArenaId, 1);
+    const authority = await import("../../onchain/arena-program.js");
+    const { tryAcquireArenaCancellationLock } = await import("../../db/client.js");
+    const programId = Keypair.generate().publicKey;
+    const player = Keypair.generate().publicKey;
+    const { arena } = authority.deriveArenaPdas(programId, new BN(onchainArenaId));
+    const opponent = await userRepository.upsertByWallet(player.toBase58(), "Autoplayer");
+    userIds.push(opponent.id);
+    const pass = authority.deriveEntryPass(programId, arena, player);
+    const decode = vi.fn().mockReturnValue({ arena, player, amountLamports: new BN(1_000), refunded: false });
+    const program = vi.spyOn(authority, "buildProgram").mockReturnValue({
+      program: { programId, coder: { accounts: { decode } } },
+    } as unknown as ReturnType<typeof authority.buildProgram>);
+    const readPass = vi.spyOn(Connection.prototype, "getAccountInfo").mockResolvedValue({
+      owner: programId, data: Buffer.alloc(0), executable: false, lamports: 0,
+    });
+    const history = vi.spyOn(Connection.prototype, "getTransaction").mockRejectedValue(new Error("History unavailable"));
+    await db.insert(schema.cs2OpponentEntries).values({
+      arenaId, userId: opponent.id, walletAddress: player.toBase58(), signature: `abandoned-${randomUUID()}`,
+      entryFeeLamports: 1_000, createdAt: new Date(Date.now() - 5 * 60_000),
+    });
+    try {
+      const release = await tryAcquireArenaCancellationLock(arenaId);
+      if (release === undefined) throw new Error("Expected kickoff lock");
+      try {
+        await processPendingRefunds();
+        expect(await arenaRepository.getCancellationIntent(arenaId)).toBeUndefined();
+        expect(await passStatuses(arenaId)).toEqual(["paid"]);
+      } finally {
+        await release();
+      }
+
+      await processPendingRefunds();
+      expect(readPass).toHaveBeenCalledWith(pass, { commitment: "finalized", minContextSlot: 42 });
+      expect(history).not.toHaveBeenCalled();
+      expect(await arenaRepository.findById(arenaId)).toMatchObject({ status: "cancelled", prizePoolLamports: 0 });
+      expect(await passStatuses(arenaId)).toEqual(["refunded", "refunded"]);
+      expect(onchainCallsFor({ onchainArenaId })).toHaveLength(2);
+    } finally {
+      program.mockRestore();
+      readPass.mockRestore();
+      history.mockRestore();
+      await db.delete(schema.arenaPlayers).where(eq(schema.arenaPlayers.arenaId, arenaId));
+    }
   });
 
   it("leaves lobby and live arenas alone", async () => {

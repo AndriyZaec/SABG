@@ -19,7 +19,7 @@ import {
   TARGET_EVENT_TYPES,
   TEAM_SIDES,
 } from "@arena/contracts";
-import type { AdminMutationCommand, OperatorAuditDetails, OperatorAuditResult, RoundSurvivalRule } from "@arena/contracts";
+import type { AdminMutationCommand, ArenaCancelledReason, OperatorAuditDetails, OperatorAuditResult, RoundSurvivalRule } from "@arena/contracts";
 import {
   bigint,
   boolean,
@@ -221,6 +221,7 @@ export const arenas = pgTable("arena", {
   escrowAccount: text("escrow_account").notNull(),
   onchainArenaId: bigint("onchain_arena_id", { mode: "number" }),
   cancelledReason: text("cancelled_reason"),
+  cancellationIntent: text("cancellation_intent").$type<ArenaCancelledReason>(),
   finalCircleFromRound: integer("final_circle_from_round"),
   ...timestamps,
 }, (t) => [
@@ -245,6 +246,39 @@ export const entryPasses = pgTable("entry_pass", {
   uniqueIndex("entry_pass_arena_user_idx").on(t.arenaId, t.userId),
   index("entry_pass_arena_id_idx").on(t.arenaId),
 ]);
+
+// Persist the signature before broadcast so a restarted process can reconcile a paid seat.
+export const cs2Autoplayers = pgTable("cs2_autoplayer", {
+  walletAddress: text("wallet_address").primaryKey(),
+  sealedSeed: text("sealed_seed").notNull(),
+  enabled: boolean("enabled").notNull().default(false),
+  reservedArenaId: uuid("reserved_arena_id").references(() => arenas.id, { onDelete: "set null" }),
+  ...timestamps,
+});
+
+export const cs2AutoplayerWithdrawals = pgTable("cs2_autoplayer_withdrawal", {
+  id: uuid("id").primaryKey(),
+  walletAddress: text("wallet_address").notNull().references(() => cs2Autoplayers.walletAddress),
+  treasuryAddress: text("treasury_address").notNull(),
+  lamports: bigint("lamports", { mode: "number" }).notNull(),
+  feeLamports: bigint("fee_lamports", { mode: "number" }).notNull(),
+  signature: text("signature").notNull().unique(),
+  signedTransaction: text("signed_transaction").notNull(),
+  lastValidBlockHeight: bigint("last_valid_block_height", { mode: "number" }).notNull(),
+  status: text("status").$type<"pending" | "finalized" | "failed" | "expired">().notNull(),
+  ...timestamps,
+}, (t) => [uniqueIndex("cs2_autoplayer_pending_withdrawal_idx").on(t.walletAddress).where(sql`${t.status} = 'pending'`)]);
+
+export const cs2OpponentEntries = pgTable("cs2_opponent_entry", {
+  arenaId: uuid("arena_id").notNull().references(() => arenas.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  walletAddress: text("wallet_address").notNull(),
+  signature: text("signature").notNull().unique(),
+  entryFeeLamports: bigint("entry_fee_lamports", { mode: "number" }).notNull(),
+  txFeeLamports: bigint("tx_fee_lamports", { mode: "number" }),
+  entryRentLamports: bigint("entry_rent_lamports", { mode: "number" }),
+  ...timestamps,
+}, (t) => [primaryKey({ columns: [t.arenaId, t.walletAddress] })]);
 
 export const predictionRounds = pgTable("prediction_round", {
   id: uuid("id").primaryKey().defaultRandom(),

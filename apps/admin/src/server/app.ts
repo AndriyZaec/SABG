@@ -153,6 +153,20 @@ export function createAdminApp(options: {
     }
     sendControlResponse(response, await options.control.leaderboard(queryString(request.query.q)));
   });
+  app.get("/api/control/autoplayers", async (request, response) => {
+    if (authenticatedSession(request, options.config) === undefined) {
+      response.status(401).json({ error: "unauthorized", message: "Operator session required" });
+      return;
+    }
+    sendControlResponse(response, await options.control.autoplayers());
+  });
+  app.get("/api/control/autoplayers/:walletAddress/withdrawal", async (request, response) => {
+    if (authenticatedSession(request, options.config) === undefined) {
+      response.status(401).json({ error: "unauthorized", message: "Operator session required" });
+      return;
+    }
+    sendControlResponse(response, await options.control.autoplayerWithdrawal(request.params.walletAddress!, request.query.fresh === "true"));
+  });
   app.get("/api/control/discovery", async (request, response) => {
     if (authenticatedSession(request, options.config) === undefined) {
       response.status(401).json({ error: "unauthorized", message: "Operator session required" });

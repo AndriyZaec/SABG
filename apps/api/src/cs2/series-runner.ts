@@ -16,6 +16,7 @@ import { decideSeriesEntry } from "./series-entry.js";
 import { Cs2SeriesOrchestrator, Cs2SeriesOvertakenError } from "./series-orchestrator.js";
 import { parseGridSeriesSnapshot, type GridCs2SeriesSnapshot } from "./series-snapshot.js";
 import { buildCs2TeamIdentityMap } from "./team-identity.js";
+import type { Cs2OpponentEntry } from "./opponent-entry.js";
 
 export interface Cs2SeriesGridClient {
   fetchSeriesState(gridSeriesId: string, signal?: AbortSignal): Promise<GridFetchResult>;
@@ -27,6 +28,7 @@ export interface Cs2SeriesRunnerStartOptions {
   wsGateway: GatewayWebSocketServer;
   writeQueue: WriteQueue;
   entryFeeLamports: number;
+  opponentEntry?: Cs2OpponentEntry;
   rawRecordingEnabled: boolean;
   signal: AbortSignal;
   gridClient?: Cs2SeriesGridClient;
@@ -126,6 +128,7 @@ export class Cs2SeriesRunner {
       const orchestrator = await Cs2SeriesOrchestrator.create(series, {
         writeQueue: options.writeQueue,
         entryFeeLamports: options.entryFeeLamports,
+        ...(options.opponentEntry === undefined ? {} : { opponentEntry: options.opponentEntry }),
         broadcaster: wsGateway,
         onArenaOpened: (arenaId, runtime) => wsGateway.registerRuntime(arenaId, runtime),
         ...(options.onArenaFinished !== undefined ? { onArenaFinished: options.onArenaFinished } : {}),
@@ -205,6 +208,8 @@ export class Cs2SeriesRunner {
     this.stopPromise ??= (async () => {
       try {
         await this.poller.shutdown();
+        await this.orchestrator.waitForKickoff();
+        this.orchestrator.stopOpponents();
         await this.writeQueue.drain();
       } finally {
         await this.releaseLock();

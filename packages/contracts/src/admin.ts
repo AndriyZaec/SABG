@@ -27,8 +27,21 @@ export interface AdminCatalogResponse {
   series: AdminCatalogSeries[];
 }
 
+export const MAX_AUTOPLAYERS_PER_ARENA = 20;
+
+export type AutoplayerPolicy =
+  | { mode: "off" }
+  | { mode: "solo_fallback" }
+  | { mode: "all_nonempty"; count: number };
+
 export type AdminMutationCommand =
   | { type: "autopilot.set"; enabled: boolean }
+  | { type: "autoplayers.count.set"; count: number }
+  | { type: "autoplayers.policy.set"; policy: AutoplayerPolicy }
+  | { type: "autoplayers.create" }
+  | { type: "autoplayers.enabled.set"; walletAddress: string; enabled: boolean }
+  | { type: "autoplayers.withdraw"; walletAddress: string; quoteId: Uuid; treasuryAddress: string; lamports: number; feeLamports: number }
+  | { type: "autoplayers.withdraw.retry"; walletAddress: string; quoteId: Uuid }
   | { type: "series.priority.set"; gridSeriesId: string; priority: boolean }
   | { type: "series.stream.set"; gridSeriesId: string; streamUrl: string | null }
   | { type: "series.skip.request"; gridSeriesId: string }
@@ -174,6 +187,44 @@ export interface AdminLeaderboardMarkDraft {
   actorLogin: string;
   updatedAt: IsoDateTime;
 }
+
+export interface AutoplayerStats {
+  recordedAttempts: number;
+  confirmedEntries: number;
+  cancelled: number;
+  completed: number;
+  wins: number;
+  ties: number;
+  losses: number;
+  unclassifiedFinished: number;
+  winRate: number | null;
+  payoutPending: number;
+  payoutBlocked: number;
+  unknownEntryFees: number;
+  funds: {
+    unit: "lamports";
+    entered: string;
+    refunded: string;
+    paid: string;
+    transactionFees: string;
+    entryRent: string;
+    netBeforeRent: string;
+    netAfterRent: string;
+  };
+}
+
+export interface AdminAutoplayersResponse {
+  policy: AutoplayerPolicy;
+  canCreate: boolean;
+  registry: { walletAddress: string; enabled: boolean; balanceLamports: number | null }[];
+  totals: AutoplayerStats;
+  players: { walletAddress: string; stats: AutoplayerStats }[];
+}
+
+export type AdminAutoplayerWithdrawal =
+  | { status: "blocked"; reason: string }
+  | { status: "ready"; quoteId: Uuid; treasuryAddress: string; lamports: number; feeLamports: number }
+  | { status: "pending" | "finalized" | "failed" | "expired"; quoteId: Uuid; treasuryAddress: string; lamports: number; feeLamports: number; signature: string };
 
 export interface AdminLeaderboardResponse {
   scopes: AdminLeaderboardScope[];

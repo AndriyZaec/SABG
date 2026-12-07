@@ -5,6 +5,7 @@ import type {
   AdminLeaderboardWinner,
   AdminMutationCommand,
   AdminMutationResult,
+  AutoplayerPolicy,
   Cs2OperatorDiscoveryPayload,
   OperatorAuditDetails,
   OperatorAuditPage,
@@ -17,12 +18,18 @@ import { GridCentralDataClient } from "../cs2/central-data-client.js";
 import { tryAcquireOperatorMutationLock, type ReleaseDatabaseLock } from "../db/client.js";
 import { cs2CatalogRepository } from "../db/repositories/cs2-catalog.repository.js";
 import { operatorAuditRepository, type AppendOperatorAudit } from "../db/repositories/operator-audit.repository.js";
+import { readAutoplayerStats } from "../cs2/opponent-stats.js";
+import { readAutoplayerBalances } from "../cs2/autoplayer-balances.js";
+import { createAutoplayerWallet, openAutoplayerWallet, readAutoplayerWrappingKey } from "../cs2/autoplayer-vault.js";
+import { autoplayerRepository } from "../db/repositories/autoplayer.repository.js";
+import { autoplayersWithdrawalQuote, withdrawAutoplayer } from "../cs2/autoplayer-withdrawal.js";
 import { leaderboardRepository, type PrizeClaimView } from "../db/repositories/leaderboard.repository.js";
 import { operatorControlRepository } from "../db/repositories/operator-control.repository.js";
 import { endScope, recomputeScope } from "../leaderboard/recompute.js";
 import { assignPrizePlaces } from "../leaderboard/player-ranking.js";
 import {
   CS2_AUTOPILOT_SETTING,
+  CS2_AUTOPLAYERS_PER_ARENA_SETTING,
   settingsRepository,
 } from "../db/repositories/settings.repository.js";
 
@@ -74,6 +81,8 @@ export interface OperatorControlDependencies {
   setActiveTournamentId(gridTournamentId: string): Promise<void>;
   isAutopilotEnabled(): Promise<boolean>;
   setAutopilotEnabled(enabled: boolean): Promise<void>;
+  getAutoplayerPolicy(): Promise<AutoplayerPolicy>;
+  setAutoplayerPolicy(policy: AutoplayerPolicy): Promise<void>;
   readRuntimeState(): Promise<{ runningSeriesIds: string[]; unfinishedArenaCount: number }>;
   hasRunner(): boolean;
   runWhileIdle<T>(task: () => Promise<T>): Promise<{ kind: "busy" } | { kind: "completed"; value: T }>;
@@ -120,6 +129,15 @@ const targetIdFor = (command: AdminMutationCommand): string | undefined => {
   switch (command.type) {
     case "autopilot.set":
       return CS2_AUTOPILOT_SETTING;
+    case "autoplayers.count.set":
+    case "autoplayers.policy.set":
+      return CS2_AUTOPLAYERS_PER_ARENA_SETTING;
+    case "autoplayers.enabled.set":
+    case "autoplayers.withdraw":
+    case "autoplayers.withdraw.retry":
+      return command.walletAddress;
+    case "autoplayers.create":
+      return undefined;
     case "tournament.publish":
       return command.gridTournamentId;
     case "series.priority.set":
@@ -159,6 +177,8 @@ function createDefaultDependencies(
     setActiveTournamentId: (id) => settingsRepository.setActiveCs2TournamentId(id),
     isAutopilotEnabled: () => settingsRepository.isEnabled(CS2_AUTOPILOT_SETTING),
     setAutopilotEnabled: (enabled) => settingsRepository.setEnabled(CS2_AUTOPILOT_SETTING, enabled),
+    getAutoplayerPolicy: () => settingsRepository.getCs2AutoplayerPolicy(),
+    setAutoplayerPolicy: (policy) => settingsRepository.setCs2AutoplayerPolicy(policy),
     readRuntimeState: () => operatorControlRepository.readRuntimeState(),
     hasRunner,
     runWhileIdle,
@@ -222,6 +242,21 @@ export class OperatorControlService {
       this.deps.listCatalog(this.deps.getRunningSeriesId()),
     ]);
     return { ...(activeTournamentId !== undefined ? { activeTournamentId } : {}), series };
+  }
+
+  async autoplayers() {
+    const [policy, stats, registry] = await Promise.all([this.deps.getAutoplayerPolicy(), readAutoplayerStats(), autoplayerRepository.list()]);
+    const key = readAutoplayerWrappingKey();
+    const canCreate = key !== undefined;
+    key?.fill(0);
+    const balances = await readAutoplayerBalances(registry.map(({ walletAddress }) => walletAddress));
+    return { policy, ...stats, canCreate, registry: registry.map((wallet) => ({
+      ...wallet, balanceLamports: balances.get(wallet.walletAddress) ?? null,
+    })) };
+  }
+
+  autoplayerWithdrawal(walletAddress: string, fresh: boolean) {
+    return autoplayersWithdrawalQuote(walletAddress, fresh);
   }
 
   async leaderboard(query?: string): Promise<AdminLeaderboardResponse> {
@@ -389,6 +424,54 @@ export class OperatorControlService {
         const before = await this.deps.isAutopilotEnabled();
         await this.deps.setAutopilotEnabled(command.enabled);
         return { result: { status: "succeeded" }, details: { before, after: command.enabled } };
+      }
+      case "autoplayers.count.set":
+      case "autoplayers.policy.set": {
+        const before = await this.deps.getAutoplayerPolicy();
+        const after: AutoplayerPolicy = command.type === "autoplayers.policy.set" ? command.policy
+          : command.count === 0 ? { mode: "off" } : { mode: "all_nonempty", count: command.count };
+        await this.deps.setAutoplayerPolicy(after);
+        return { result: { status: "succeeded" }, details: { before: JSON.stringify(before), after: JSON.stringify(after) } };
+      }
+      case "autoplayers.create": {
+        const key = readAutoplayerWrappingKey();
+        if (key === undefined) return this.refused("Autoplayer key storage is not configured");
+        try {
+          const wallet = createAutoplayerWallet(key);
+          await autoplayerRepository.create(wallet);
+          return { result: { status: "succeeded" }, details: { after: wallet.walletAddress } };
+        } finally {
+          key.fill(0);
+        }
+      }
+      case "autoplayers.enabled.set": {
+        const wallet = await autoplayerRepository.find(command.walletAddress);
+        if (wallet === undefined) return this.refused("Autoplayer not found");
+        if (command.enabled) {
+          const key = readAutoplayerWrappingKey();
+          if (key === undefined) return this.refused("Autoplayer key storage is not configured");
+          try {
+            openAutoplayerWallet(wallet.walletAddress, wallet.sealedSeed, key);
+          } catch {
+            return this.refused("Autoplayer key cannot be opened");
+          } finally {
+            key.fill(0);
+          }
+        }
+        if (!await autoplayerRepository.setEnabled(wallet.walletAddress, command.enabled)) {
+          return this.refused("Wait for the wallet’s pending withdrawal to finish");
+        }
+        return { result: { status: "succeeded" }, details: { before: wallet.enabled, after: command.enabled } };
+      }
+      case "autoplayers.withdraw":
+      case "autoplayers.withdraw.retry": {
+        const withdrawal = await withdrawAutoplayer(command);
+        if (withdrawal.status === "blocked") return this.refused(withdrawal.reason);
+        if (withdrawal.status === "ready") throw new Error("Withdrawal was not prepared");
+        if (withdrawal.status === "failed" || withdrawal.status === "expired") {
+          return { result: { status: "refused", reason: `Withdrawal ${withdrawal.status}` }, details: { after: withdrawal.signature } };
+        }
+        return { result: { status: withdrawal.status === "finalized" ? "succeeded" : "requested" }, details: { after: withdrawal.signature } };
       }
       case "series.priority.set": {
         const current = await this.deps.findSeries(command.gridSeriesId);

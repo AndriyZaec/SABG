@@ -446,7 +446,7 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     const arena1 = (await arenaRepository.findByMatchId(match1.id))!;
     arenaIds.push(arena1.id);
 
-    // The series-status write after cancelIfLobby fails, so the cancel doesn't commit.
+    // The arena cancellation commits, but the series-status write fails.
     const seriesStatusSpy = vi.spyOn(seriesRepository, "setStatus").mockRejectedValueOnce(new Error("db unavailable"));
     try {
       await expect(orchestrator.poll(snapshot(matchTeamIds, { hasLiveGame: false }), at(61))).rejects.toThrow("db unavailable");
@@ -455,13 +455,11 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     }
     expect(await arenaRepository.findById(arena1.id)).toMatchObject({ status: "cancelled", cancelledReason: "no_show" });
 
-    // The teams go live: the cancelled arena must not.
-    await expect(orchestrator.poll(snapshot(matchTeamIds, { hasLiveGame: true }), at(61.2))).rejects.toThrow("no longer open");
+    // Retry the cancellation before processing the live feed.
+    await orchestrator.poll(snapshot(matchTeamIds, { hasLiveGame: true }), at(61.2));
     expect((await arenaRepository.findById(arena1.id))?.status).toBe("cancelled");
     expect((await matchRepository.findById(match1.id))?.status).toBe("scheduled");
 
-    // Once the game is over, the no-show cancel is re-emitted and completes.
-    await orchestrator.poll(snapshot(matchTeamIds, { hasLiveGame: false }), at(90));
     expect((await seriesRepository.findById(series.id))?.status).toBe("invalid");
   });
 
@@ -598,6 +596,144 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
       finishSubmit();
       setStatus.mockRestore();
       await writeQueue.drain();
+    }
+  });
+
+  it.each([
+    { humans: 0, policy: { mode: "all_nonempty", count: 2 } as const, expected: 0 },
+    { humans: 1, policy: { mode: "off" } as const, expected: 0 },
+    { humans: 2, policy: { mode: "off" } as const, expected: 0 },
+    { humans: 1, policy: { mode: "solo_fallback" } as const, expected: 1 },
+    { humans: 2, policy: { mode: "solo_fallback" } as const, expected: 0 },
+    { humans: 1, policy: { mode: "all_nonempty", count: 2 } as const, expected: 2 },
+    { humans: 2, policy: { mode: "all_nonempty", count: 2 } as const, expected: 2 },
+    { humans: 2, policy: { mode: "all_nonempty", count: 2 } as const, expected: 0, lockDuringFunding: true },
+    { humans: 2, policy: { mode: "all_nonempty", count: 1 } as const, expected: 1, finalizeAfterLock: true },
+  ])("applies the automatic entry setting ($humans humans, $policy.mode, late lock $lockDuringFunding, late finality $finalizeAfterLock)", async ({ humans, policy, expected, lockDuringFunding, finalizeAfterLock }) => {
+    const at = clockFrom(new Date(Date.now() + 95 * 60 * MIN).toISOString());
+    const series = await seriesRepository.upsertByGridSeriesId(`int-test-${randomUUID()}`, {
+      format: 3, scheduledStartTime: new Date(at(0)),
+    });
+    seriesIds.push(series.id);
+    const teams = await synchronizeTestTeams(series.id);
+    const writeQueue = new WriteQueue();
+    const opponents: string[] = [];
+    let finishFunding: () => void = () => undefined;
+    const fundingGate = new Promise<void>((resolve) => { finishFunding = resolve; });
+    let markSubmitted: () => void = () => undefined;
+    const submitted = new Promise<void>((resolve) => { markSubmitted = resolve; });
+    const fill = vi.fn(async ({ id }: { id: string }, count: number, _humanWallets: readonly string[], canFund: () => boolean) => {
+      if (lockDuringFunding) await fundingGate;
+      if (!canFund()) return;
+      for (let i = 0; i < count; i++) {
+        const walletAddress = `opponent-test-${randomUUID()}`;
+        const opponent = await userRepository.upsertByWallet(walletAddress, "Test opponent");
+        opponents.push(opponent.id);
+        userIds.push(opponent.id);
+        const signature = `int-test-tx-${randomUUID()}`;
+        await db.insert(schema.cs2OpponentEntries).values({
+          arenaId: id, userId: opponent.id, walletAddress, signature, entryFeeLamports: 1000,
+          txFeeLamports: finalizeAfterLock ? null : 1,
+        });
+        if (finalizeAfterLock) {
+          markSubmitted();
+          await fundingGate;
+          await db.update(schema.cs2OpponentEntries).set({ txFeeLamports: 1 })
+            .where(eq(schema.cs2OpponentEntries.signature, signature));
+        }
+        await entryPassRepository.create({
+          arenaId: id, userId: opponent.id, walletAddress, amountLamports: 1000, txSignature: signature,
+        });
+      }
+    });
+    let runtime: Cs2ArenaRuntime | undefined;
+    const orchestrator = await Cs2SeriesOrchestrator.create(series, {
+      writeQueue, entryFeeLamports: 1000, opponentEntry: { fill },
+      onArenaOpened: (_arenaId, current) => { runtime = current; },
+    });
+    const { settingsRepository } = await import("../../db/repositories/settings.repository.js");
+    const readPolicy = vi.spyOn(settingsRepository, "getCs2AutoplayerPolicy").mockResolvedValue(policy);
+    try {
+      await orchestrator.poll(snapshot(teams, {}), at(-10));
+      const match = (await matchRepository.listBySeriesId(series.id))[0]!;
+      matchIds.push(match.id);
+      const arena = (await arenaRepository.findByMatchId(match.id))!;
+      arenaIds.push(arena.id);
+      for (let i = 0; i < humans; i++) await addPaidPass(arena.id);
+      await orchestrator.poll(snapshot(teams, { hasLiveGame: true }), at(0));
+      let lockedRoundId: string | undefined;
+      if (lockDuringFunding || finalizeAfterLock) {
+        if (finalizeAfterLock) await submitted;
+        expect((await arenaRepository.findById(arena.id))?.status).toBe("lobby");
+        orchestrator.currentBus()?.publish({ kind: "cs2_round_lock", roundNumber: 1, timestamp: at(0) });
+        expect(runtime?.currentRound).toMatchObject({ roundNumber: 1, status: "locked" });
+        lockedRoundId = runtime?.currentRound?.id;
+        await orchestrator.poll(snapshot(teams, { hasLiveGame: true }), at(0));
+        finishFunding();
+      }
+      if (expected > 0 || lockDuringFunding) {
+        await orchestrator.waitForKickoff();
+        await orchestrator.poll(snapshot(teams, { hasLiveGame: true }), at(0));
+      }
+
+      const paidSeats = humans + expected;
+      expect(fill).toHaveBeenCalledTimes(Number(expected > 0 || Boolean(lockDuringFunding)));
+      expect((await arenaRepository.findById(arena.id))?.status).toBe(paidSeats < 2 ? "cancelled" : "live");
+      for (const userId of opponents) expect(runtime?.statusFor(userId)).toBe("active");
+      if (finalizeAfterLock && lockedRoundId !== undefined) {
+        for (const userId of opponents) {
+          expect(runtime?.submitAnswer(userId, lockedRoundId, "yes")).toEqual({ ok: false, reason: "round_locked" });
+        }
+      }
+      expect(await entryPassRepository.listByArenaId(arena.id)).toHaveLength(paidSeats);
+    } finally {
+      finishFunding();
+      await orchestrator.waitForKickoff();
+      readPolicy.mockRestore();
+      orchestrator.stopOpponents();
+      await writeQueue.drain();
+    }
+  });
+
+  it("finishes a persisted cancellation after restart even if sufficient entries have appeared", async () => {
+    const { series, orchestrator, writeQueue, arena1, matchTeamIds, at } = await openArenaOne(98);
+    await addPaidPass(arena1.id);
+    const cancel = vi.spyOn(arenaRepository, "cancelIfLobby").mockRejectedValueOnce(new Error("db unavailable"));
+    try {
+      await expect(orchestrator.poll(snapshot(matchTeamIds, { hasLiveGame: true }), at(0))).rejects.toThrow("db unavailable");
+      expect(await arenaRepository.getCancellationIntent(arena1.id)).toBe("insufficient_players");
+      await addPaidPass(arena1.id);
+      expect(await arenaRepository.setLiveIfOpen(arena1.id)).toBeUndefined();
+      await writeQueue.drain();
+      const restored = await Cs2SeriesOrchestrator.create(series, { writeQueue, entryFeeLamports: 1000 });
+      expect(restored.currentBus()).toBeUndefined();
+      expect(await arenaRepository.findById(arena1.id)).toMatchObject({ status: "cancelled", cancelledReason: "insufficient_players" });
+      expect(await arenaRepository.getCancellationIntent(arena1.id)).toBeUndefined();
+    } finally {
+      cancel.mockRestore();
+      await writeQueue.drain();
+    }
+  });
+
+  it("reserves one wallet across competing lobbies and reuses it after the first arena ends", async () => {
+    const { autoplayerRepository } = await import("../../db/repositories/autoplayer.repository.js");
+    const first = await openArenaOne(96);
+    const second = await openArenaOne(97);
+    const walletAddress = `reservation-test-${randomUUID()}`;
+    try {
+      await autoplayerRepository.create({ walletAddress, sealedSeed: "test" });
+      await autoplayerRepository.setEnabled(walletAddress, true);
+      const reservations = await Promise.all([first, second].map(({ arena1 }) =>
+        autoplayerRepository.reserve(arena1.id, [walletAddress], 1)));
+      expect(reservations.flat()).toEqual([walletAddress]);
+      const winner = reservations[0]?.length === 1 ? first : second;
+      const other = winner === first ? second : first;
+      expect(await autoplayerRepository.reserve(winner.arena1.id, [walletAddress], 1)).toEqual([walletAddress]);
+      await arenaRepository.cancelIfLobby(winner.arena1.id, "operator_skip");
+      expect(await autoplayerRepository.reserve(other.arena1.id, [walletAddress], 1)).toEqual([walletAddress]);
+    } finally {
+      await db.delete(schema.cs2Autoplayers).where(eq(schema.cs2Autoplayers.walletAddress, walletAddress));
+      await Promise.all([first.writeQueue.drain(), second.writeQueue.drain()]);
     }
   });
 

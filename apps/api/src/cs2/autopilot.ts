@@ -55,6 +55,7 @@ export function createCs2AutopilotDeps(runtime: {
   writeQueue: WriteQueue;
   entryFeeLamports: number;
   rawRecordingEnabled: boolean;
+  opponentEntry?: Cs2SeriesRunnerStartOptions["opponentEntry"];
   onArenaFinished?: () => void;
 }): Cs2AutopilotDeps {
   return {
@@ -65,6 +66,7 @@ export function createCs2AutopilotDeps(runtime: {
         writeQueue: runtime.writeQueue,
         entryFeeLamports: runtime.entryFeeLamports,
         rawRecordingEnabled: runtime.rawRecordingEnabled,
+        ...(runtime.opponentEntry === undefined ? {} : { opponentEntry: runtime.opponentEntry }),
         ...(runtime.onArenaFinished !== undefined ? { onArenaFinished: runtime.onArenaFinished } : {}),
         onEnd,
         ...(primingDeadline !== undefined ? { primingDeadline } : {}),
