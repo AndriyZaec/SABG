@@ -141,12 +141,18 @@ async function fetchArenaSnapshot(
   return { state: decodeArenaState(decoded.state), platformFeeBps: decoded.platformFeeBps };
 }
 
-async function fetchArenaState(
+async function fetchCancellationState(
   program: anchor.Program<ArenaProgram>,
   arena: PublicKey,
   onchainArenaId: number,
-): Promise<ArenaChainState> {
-  return (await fetchArenaSnapshot(program, arena, onchainArenaId)).state;
+  minContextSlot?: number,
+): Promise<{ state: ArenaChainState; slot: number }> {
+  const { value, context } = await program.provider.connection.getAccountInfoAndContext(arena, {
+    commitment: "finalized", ...(minContextSlot === undefined ? {} : { minContextSlot }),
+  });
+  if (value === null) throw new Error(`On-chain arena ${onchainArenaId} does not exist`);
+  const decoded = program.coder.accounts.decode("arena", value.data) as { state: unknown };
+  return { state: decodeArenaState(decoded.state), slot: context.slot };
 }
 
 export function deriveEntryPass(programId: PublicKey, arena: PublicKey, player: PublicKey): PublicKey {
@@ -173,11 +179,12 @@ export function deriveSettlement(programId: PublicKey, arena: PublicKey): Public
   return PublicKey.findProgramAddressSync([Buffer.from("settlement"), arena.toBuffer()], programId)[0];
 }
 
-async function confirmFinalized(program: anchor.Program<ArenaProgram>, signature: string): Promise<void> {
+async function confirmFinalized(program: anchor.Program<ArenaProgram>, signature: string): Promise<number> {
   const confirmation = await program.provider.connection.confirmTransaction(signature, "finalized");
   if (confirmation.value.err !== null) {
     throw new Error(`Transaction ${signature} failed: ${JSON.stringify(confirmation.value.err)}`);
   }
+  return confirmation.context.slot;
 }
 
 export interface ProvisionedArena {
@@ -365,11 +372,11 @@ export async function submitSignedEntry(signedTxBase64: string): Promise<string>
 }
 
 // Exact retries are successful no-ops.
-export async function cancelArenaOnchain(onchainArenaId: number): Promise<string | undefined> {
+export async function cancelArenaOnchain(onchainArenaId: number): Promise<number> {
   const { program, authority } = buildProgram();
   const { arena } = deriveArenaPdas(program.programId, new anchor.BN(onchainArenaId));
-  const state = await fetchArenaState(program, arena, onchainArenaId);
-  if (state === "cancelled") return undefined;
+  const { state, slot } = await fetchCancellationState(program, arena, onchainArenaId);
+  if (state === "cancelled") return slot;
   if (state !== "open" && state !== "settling") {
     throw new Error(`Cannot cancel on-chain arena ${onchainArenaId}: it is ${state}`);
   }
@@ -379,8 +386,10 @@ export async function cancelArenaOnchain(onchainArenaId: number): Promise<string
     .accountsPartial({ arena, payoutAuthority: authority.publicKey,
       settlement: state === "settling" ? deriveSettlement(program.programId, arena) : null })
     .rpc();
-  await confirmFinalized(program, signature);
-  return signature;
+  const confirmationSlot = await confirmFinalized(program, signature);
+  const final = await fetchCancellationState(program, arena, onchainArenaId, confirmationSlot);
+  if (final.state !== "cancelled") throw new Error(`On-chain arena ${onchainArenaId} cancellation is not finalized`);
+  return final.slot;
 }
 
 // Exact retries are successful no-ops.

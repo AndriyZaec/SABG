@@ -253,6 +253,13 @@
       "when": 1796653252863,
       "tag": "0035_cs2_autoplayer_withdrawals",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796658814692,
+      "tag": "0036_cs2_cancellation_intent",
+      "breakpoints": true
     }
   ]
 }

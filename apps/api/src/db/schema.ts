@@ -19,7 +19,7 @@ import {
   TARGET_EVENT_TYPES,
   TEAM_SIDES,
 } from "@arena/contracts";
-import type { AdminMutationCommand, OperatorAuditDetails, OperatorAuditResult, RoundSurvivalRule } from "@arena/contracts";
+import type { AdminMutationCommand, ArenaCancelledReason, OperatorAuditDetails, OperatorAuditResult, RoundSurvivalRule } from "@arena/contracts";
 import {
   bigint,
   boolean,
@@ -221,6 +221,7 @@ export const arenas = pgTable("arena", {
   escrowAccount: text("escrow_account").notNull(),
   onchainArenaId: bigint("onchain_arena_id", { mode: "number" }),
   cancelledReason: text("cancelled_reason"),
+  cancellationIntent: text("cancellation_intent").$type<ArenaCancelledReason>(),
   finalCircleFromRound: integer("final_circle_from_round"),
   ...timestamps,
 }, (t) => [

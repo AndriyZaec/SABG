@@ -446,7 +446,7 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     const arena1 = (await arenaRepository.findByMatchId(match1.id))!;
     arenaIds.push(arena1.id);
 
-    // The series-status write after cancelIfLobby fails, so the cancel doesn't commit.
+    // The arena cancellation commits, but the series-status write fails.
     const seriesStatusSpy = vi.spyOn(seriesRepository, "setStatus").mockRejectedValueOnce(new Error("db unavailable"));
     try {
       await expect(orchestrator.poll(snapshot(matchTeamIds, { hasLiveGame: false }), at(61))).rejects.toThrow("db unavailable");
@@ -455,13 +455,11 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     }
     expect(await arenaRepository.findById(arena1.id)).toMatchObject({ status: "cancelled", cancelledReason: "no_show" });
 
-    // The teams go live: the cancelled arena must not.
-    await expect(orchestrator.poll(snapshot(matchTeamIds, { hasLiveGame: true }), at(61.2))).rejects.toThrow("no longer open");
+    // Retry the cancellation before processing the live feed.
+    await orchestrator.poll(snapshot(matchTeamIds, { hasLiveGame: true }), at(61.2));
     expect((await arenaRepository.findById(arena1.id))?.status).toBe("cancelled");
     expect((await matchRepository.findById(match1.id))?.status).toBe("scheduled");
 
-    // Once the game is over, the no-show cancel is re-emitted and completes.
-    await orchestrator.poll(snapshot(matchTeamIds, { hasLiveGame: false }), at(90));
     expect((await seriesRepository.findById(series.id))?.status).toBe("invalid");
   });
 
@@ -650,6 +648,26 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     } finally {
       readCount.mockRestore();
       orchestrator.stopOpponents();
+      await writeQueue.drain();
+    }
+  });
+
+  it("finishes a persisted cancellation after restart even if sufficient entries have appeared", async () => {
+    const { series, orchestrator, writeQueue, arena1, matchTeamIds, at } = await openArenaOne(98);
+    await addPaidPass(arena1.id);
+    const cancel = vi.spyOn(arenaRepository, "cancelIfLobby").mockRejectedValueOnce(new Error("db unavailable"));
+    try {
+      await expect(orchestrator.poll(snapshot(matchTeamIds, { hasLiveGame: true }), at(0))).rejects.toThrow("db unavailable");
+      expect(await arenaRepository.getCancellationIntent(arena1.id)).toBe("insufficient_players");
+      await addPaidPass(arena1.id);
+      expect(await arenaRepository.setLiveIfOpen(arena1.id)).toBeUndefined();
+      await writeQueue.drain();
+      const restored = await Cs2SeriesOrchestrator.create(series, { writeQueue, entryFeeLamports: 1000 });
+      expect(restored.currentBus()).toBeUndefined();
+      expect(await arenaRepository.findById(arena1.id)).toMatchObject({ status: "cancelled", cancelledReason: "insufficient_players" });
+      expect(await arenaRepository.getCancellationIntent(arena1.id)).toBeUndefined();
+    } finally {
+      cancel.mockRestore();
       await writeQueue.drain();
     }
   });

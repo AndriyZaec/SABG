@@ -64,7 +64,7 @@ async function reconcile(connection: Connection, attempt: Attempt): Promise<bool
 }
 
 /** Called after on-chain cancellation, before the lobby becomes refundable in Postgres. */
-export async function reconcileCancelledOpponentEntry(arenaId: Uuid, onchainArenaId: number): Promise<void> {
+export async function reconcileCancelledOpponentEntry(arenaId: Uuid, onchainArenaId: number, cancellationSlot: number): Promise<void> {
   const attempts = (await listCs2OpponentEntries(arenaId)).filter((attempt) => attempt.txFeeLamports === null);
   if (attempts.length === 0) return;
   const connection = new Connection(onchainConfig.rpcUrl, "finalized");
@@ -73,7 +73,7 @@ export async function reconcileCancelledOpponentEntry(arenaId: Uuid, onchainAren
   for (const attempt of attempts) {
     if (await reconcile(connection, attempt)) continue;
     const pass = deriveEntryPass(program.programId, arena, new PublicKey(attempt.walletAddress));
-    if (await connection.getAccountInfo(pass, "finalized") !== null) {
+    if (await connection.getAccountInfo(pass, { commitment: "finalized", minContextSlot: cancellationSlot }) !== null) {
       throw new Error(`Finalized CS2 opponent entry is not yet readable: ${attempt.signature}`);
     }
   }

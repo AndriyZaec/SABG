@@ -20,7 +20,7 @@ vi.mock("../../db/repositories/match.repository.js", () => ({
   matchRepository: { list: vi.fn(), findById: vi.fn() },
 }));
 vi.mock("../../db/repositories/arena.repository.js", () => ({
-  arenaRepository: { findById: vi.fn(), ensureOnchain: vi.fn(), bumpActivePlayers: vi.fn(), bumpPrizePool: vi.fn(), listByMatchId: vi.fn() },
+  arenaRepository: { findById: vi.fn(), getCancellationIntent: vi.fn(), ensureOnchain: vi.fn(), bumpActivePlayers: vi.fn(), bumpPrizePool: vi.fn(), listByMatchId: vi.fn() },
 }));
 vi.mock("../../db/repositories/arena-player.repository.js", () => ({
   arenaPlayerRepository: { join: vi.fn() },

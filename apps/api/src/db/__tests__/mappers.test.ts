@@ -147,6 +147,7 @@ describe("arenaRowToEntity", () => {
       escrowAccount: "Escrow111",
       onchainArenaId: 42,
       cancelledReason: null,
+      cancellationIntent: null,
       finalCircleFromRound: null,
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -176,6 +177,7 @@ describe("arenaRowToEntity", () => {
       escrowAccount: "Escrow111",
       onchainArenaId: null,
       cancelledReason: null,
+      cancellationIntent: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
