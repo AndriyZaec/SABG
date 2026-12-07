@@ -547,7 +547,7 @@ export class Cs2SeriesOrchestrator {
     const assigned = new Set(attempts.map(({ walletAddress }) => walletAddress));
     const seats = paidEntries.filter(({ walletAddress }) => assigned.has(walletAddress));
     const unresolved = attempts.some(({ txFeeLamports }) => txFeeLamports === null);
-    if (arena.status === "lobby" && (humans.length === 0 || paidEntries.length < 2 || unresolved || (!firstOpen && seats.length > 0))) {
+    if (arena.status === "lobby" && (humans.length === 0 || paidEntries.length < 2 || unresolved)) {
       const reason = await arenaRepository.requestCancellation(arena.id, "insufficient_players");
       if (reason === undefined) throw new Error(`Cannot record cancellation intent for arena ${arena.id}`);
       this.pendingCancellation = { matchIndex, reason };

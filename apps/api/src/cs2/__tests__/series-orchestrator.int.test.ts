@@ -608,7 +608,8 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     { humans: 1, policy: { mode: "all_nonempty", count: 2 } as const, expected: 2 },
     { humans: 2, policy: { mode: "all_nonempty", count: 2 } as const, expected: 2 },
     { humans: 2, policy: { mode: "all_nonempty", count: 2 } as const, expected: 0, lockDuringFunding: true },
-  ])("applies the automatic entry setting ($humans humans, $policy.mode, lock $lockDuringFunding)", async ({ humans, policy, expected, lockDuringFunding }) => {
+    { humans: 2, policy: { mode: "all_nonempty", count: 1 } as const, expected: 1, finalizeAfterLock: true },
+  ])("applies the automatic entry setting ($humans humans, $policy.mode, late lock $lockDuringFunding, late finality $finalizeAfterLock)", async ({ humans, policy, expected, lockDuringFunding, finalizeAfterLock }) => {
     const at = clockFrom(new Date(Date.now() + 95 * 60 * MIN).toISOString());
     const series = await seriesRepository.upsertByGridSeriesId(`int-test-${randomUUID()}`, {
       format: 3, scheduledStartTime: new Date(at(0)),
@@ -619,6 +620,8 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     const opponents: string[] = [];
     let finishFunding: () => void = () => undefined;
     const fundingGate = new Promise<void>((resolve) => { finishFunding = resolve; });
+    let markSubmitted: () => void = () => undefined;
+    const submitted = new Promise<void>((resolve) => { markSubmitted = resolve; });
     const fill = vi.fn(async ({ id }: { id: string }, count: number, _humanWallets: readonly string[], canFund: () => boolean) => {
       if (lockDuringFunding) await fundingGate;
       if (!canFund()) return;
@@ -629,8 +632,15 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
         userIds.push(opponent.id);
         const signature = `int-test-tx-${randomUUID()}`;
         await db.insert(schema.cs2OpponentEntries).values({
-          arenaId: id, userId: opponent.id, walletAddress, signature, entryFeeLamports: 1000, txFeeLamports: 1,
+          arenaId: id, userId: opponent.id, walletAddress, signature, entryFeeLamports: 1000,
+          txFeeLamports: finalizeAfterLock ? null : 1,
         });
+        if (finalizeAfterLock) {
+          markSubmitted();
+          await fundingGate;
+          await db.update(schema.cs2OpponentEntries).set({ txFeeLamports: 1 })
+            .where(eq(schema.cs2OpponentEntries.signature, signature));
+        }
         await entryPassRepository.create({
           arenaId: id, userId: opponent.id, walletAddress, amountLamports: 1000, txSignature: signature,
         });
@@ -651,10 +661,13 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
       arenaIds.push(arena.id);
       for (let i = 0; i < humans; i++) await addPaidPass(arena.id);
       await orchestrator.poll(snapshot(teams, { hasLiveGame: true }), at(0));
-      if (lockDuringFunding) {
+      let lockedRoundId: string | undefined;
+      if (lockDuringFunding || finalizeAfterLock) {
+        if (finalizeAfterLock) await submitted;
         expect((await arenaRepository.findById(arena.id))?.status).toBe("lobby");
         orchestrator.currentBus()?.publish({ kind: "cs2_round_lock", roundNumber: 1, timestamp: at(0) });
         expect(runtime?.currentRound).toMatchObject({ roundNumber: 1, status: "locked" });
+        lockedRoundId = runtime?.currentRound?.id;
         await orchestrator.poll(snapshot(teams, { hasLiveGame: true }), at(0));
         finishFunding();
       }
@@ -667,6 +680,11 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
       expect(fill).toHaveBeenCalledTimes(Number(expected > 0 || Boolean(lockDuringFunding)));
       expect((await arenaRepository.findById(arena.id))?.status).toBe(paidSeats < 2 ? "cancelled" : "live");
       for (const userId of opponents) expect(runtime?.statusFor(userId)).toBe("active");
+      if (finalizeAfterLock && lockedRoundId !== undefined) {
+        for (const userId of opponents) {
+          expect(runtime?.submitAnswer(userId, lockedRoundId, "yes")).toEqual({ ok: false, reason: "round_locked" });
+        }
+      }
       expect(await entryPassRepository.listByArenaId(arena.id)).toHaveLength(paidSeats);
     } finally {
       finishFunding();
