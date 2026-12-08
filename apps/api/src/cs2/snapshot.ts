@@ -27,6 +27,8 @@ const ClockSchema = z.object({
 });
 
 const GameSchema = z.object({
+  sequenceNumber: z.union([z.number(), z.string().regex(/^\d+$/)])
+    .transform(Number).pipe(z.number().int().positive()).optional().catch(undefined),
   clock: ClockSchema,
   teams: z.array(GameTeamSchema),
 });
@@ -51,7 +53,7 @@ const RawResponseSchema = z
   .passthrough();
 
 export type Cs2SnapshotObservation =
-  | { kind: "live"; snapshot: Cs2GameSnapshot }
+  | { kind: "live"; snapshot: Cs2GameSnapshot; sequenceNumber?: number }
   | { kind: "no_live_game" }
   | { kind: "invalid" };
 
@@ -95,7 +97,25 @@ export function observeSnapshot(raw: unknown, identities: Cs2TeamIdentityMap): C
   return {
     kind: "live",
     snapshot: { teams: [toTeamStats(a, firstIdentity), toTeamStats(b, secondIdentity)], clock: game.clock },
+    ...(game.sequenceNumber !== undefined ? { sequenceNumber: game.sequenceNumber } : {}),
   };
+}
+
+const FinishedMapEnvelopeSchema = z.object({
+  data: z.object({ seriesState: z.object({ mapScores: z.array(z.unknown()) }) }),
+});
+const FinishedMapIdentitySchema = GameSchema.pick({ sequenceNumber: true }).extend({ finished: z.literal(true) });
+
+/** Read the detailed terminal frame for the same map; never use a score-only frame as stats. */
+export function parseFinishedMapSnapshot(raw: unknown, sequenceNumber: number, identities: Cs2TeamIdentityMap): Cs2GameSnapshot | undefined {
+  const envelope = FinishedMapEnvelopeSchema.safeParse(raw);
+  if (!envelope.success) return undefined;
+  const matching = envelope.data.data.seriesState.mapScores.filter((map) => {
+    const parsed = FinishedMapIdentitySchema.safeParse(map);
+    return parsed.success && parsed.data.sequenceNumber === sequenceNumber;
+  });
+  if (matching.length !== 1) return undefined;
+  return parseSnapshot({ data: { seriesState: { games: matching } } }, identities);
 }
 
 export function parseSnapshot(raw: unknown, identities: Cs2TeamIdentityMap): Cs2GameSnapshot | undefined {
