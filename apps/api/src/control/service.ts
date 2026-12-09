@@ -132,6 +132,7 @@ const targetIdFor = (command: AdminMutationCommand): string | undefined => {
     case "autoplayers.count.set":
     case "autoplayers.policy.set":
       return CS2_AUTOPLAYERS_PER_ARENA_SETTING;
+    case "autoplayers.name.set":
     case "autoplayers.enabled.set":
     case "autoplayers.withdraw":
     case "autoplayers.withdraw.retry":
@@ -443,6 +444,11 @@ export class OperatorControlService {
         } finally {
           key.fill(0);
         }
+      }
+      case "autoplayers.name.set": {
+        const wallet = await autoplayerRepository.setName(command.walletAddress, command.name);
+        if (wallet === undefined) return this.refused("Autoplayer not found");
+        return { result: { status: "succeeded" }, details: { before: wallet.name, after: command.name } };
       }
       case "autoplayers.enabled.set": {
         const wallet = await autoplayerRepository.find(command.walletAddress);

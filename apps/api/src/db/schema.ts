@@ -250,6 +250,7 @@ export const entryPasses = pgTable("entry_pass", {
 // Persist the signature before broadcast so a restarted process can reconcile a paid seat.
 export const cs2Autoplayers = pgTable("cs2_autoplayer", {
   walletAddress: text("wallet_address").primaryKey(),
+  name: text("name"),
   sealedSeed: text("sealed_seed").notNull(),
   enabled: boolean("enabled").notNull().default(false),
   reservedArenaId: uuid("reserved_arena_id").references(() => arenas.id, { onDelete: "set null" }),

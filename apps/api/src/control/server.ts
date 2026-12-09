@@ -27,6 +27,7 @@ const MutationSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("autoplayers.count.set"), count: z.number().int().min(0).max(MAX_AUTOPLAYERS_PER_ARENA) }),
   z.object({ type: z.literal("autoplayers.policy.set"), policy: autoplayerPolicySchema }),
   z.object({ type: z.literal("autoplayers.create") }),
+  z.object({ type: z.literal("autoplayers.name.set"), walletAddress: WalletSchema, name: z.string().trim().min(1).max(40).nullable() }),
   z.object({ type: z.literal("autoplayers.enabled.set"), walletAddress: WalletSchema, enabled: z.boolean() }),
   z.object({ type: z.literal("autoplayers.withdraw"), walletAddress: WalletSchema, quoteId: z.string().uuid(), treasuryAddress: WalletSchema,
     lamports: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), feeLamports: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) }),

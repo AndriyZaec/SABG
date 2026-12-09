@@ -16,6 +16,7 @@ const ACTION_LABELS: Record<OperatorAuditEntry["action"], string> = {
   "autoplayers.count.set": "Autoplayers per arena",
   "autoplayers.policy.set": "Autoplayer mode",
   "autoplayers.create": "Create Autoplayer",
+  "autoplayers.name.set": "Edit Autoplayer name",
   "autoplayers.enabled.set": "Autoplayer status",
   "autoplayers.withdraw": "Autoplayer withdrawal",
   "autoplayers.withdraw.retry": "Retry Autoplayer withdrawal",

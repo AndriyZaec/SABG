@@ -39,6 +39,7 @@ export type AdminMutationCommand =
   | { type: "autoplayers.count.set"; count: number }
   | { type: "autoplayers.policy.set"; policy: AutoplayerPolicy }
   | { type: "autoplayers.create" }
+  | { type: "autoplayers.name.set"; walletAddress: string; name: string | null }
   | { type: "autoplayers.enabled.set"; walletAddress: string; enabled: boolean }
   | { type: "autoplayers.withdraw"; walletAddress: string; quoteId: Uuid; treasuryAddress: string; lamports: number; feeLamports: number }
   | { type: "autoplayers.withdraw.retry"; walletAddress: string; quoteId: Uuid }
@@ -216,7 +217,7 @@ export interface AutoplayerStats {
 export interface AdminAutoplayersResponse {
   policy: AutoplayerPolicy;
   canCreate: boolean;
-  registry: { walletAddress: string; enabled: boolean; balanceLamports: number | null }[];
+  registry: { walletAddress: string; name: string | null; enabled: boolean; balanceLamports: number | null }[];
   totals: AutoplayerStats;
   players: { walletAddress: string; stats: AutoplayerStats }[];
 }

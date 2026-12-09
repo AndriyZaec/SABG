@@ -183,6 +183,11 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--yellow); outlin
 .autoplayer-table { font-variant-numeric: tabular-nums; }
 .autoplayer-table tbody th { text-transform: none; color: var(--ink); }
 .autoplayer-table td { white-space: nowrap; }
+.autoplayer-identity { display: grid; justify-items: start; gap: 4px; min-width: 10rem; overflow-wrap: anywhere; }
+.autoplayer-address { padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 0.75rem; }
+.autoplayer-address:hover { text-decoration: underline; }
+.autoplayer-copy-status:not(:empty) { font-size: 0.75rem; color: var(--muted); }
+.autoplayer-name-editor { margin-block: 12px; }
 .autoplayer-table-note { margin: 0; padding: 12px 15px; color: var(--muted); font-size: 0.75rem; border-top: 1px solid var(--line); }
 .autoplayer-settings { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
 .autoplayer-settings input { width: 100%; }

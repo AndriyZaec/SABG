@@ -24,7 +24,7 @@ export const autoplayerRepository = {
       return addresses;
     });
   },
-  list: () => db.select({ walletAddress: cs2Autoplayers.walletAddress, enabled: cs2Autoplayers.enabled })
+  list: () => db.select({ walletAddress: cs2Autoplayers.walletAddress, name: cs2Autoplayers.name, enabled: cs2Autoplayers.enabled })
     .from(cs2Autoplayers).orderBy(asc(cs2Autoplayers.createdAt), asc(cs2Autoplayers.walletAddress)),
 
   async find(walletAddress: string) {
@@ -34,6 +34,17 @@ export const autoplayerRepository = {
 
   async create(wallet: { walletAddress: string; sealedSeed: string }) {
     await db.insert(cs2Autoplayers).values(wallet);
+  },
+
+  async setName(walletAddress: string, name: string | null) {
+    return db.transaction(async (tx) => {
+      const [previous] = await tx.select({ name: cs2Autoplayers.name }).from(cs2Autoplayers)
+        .where(eq(cs2Autoplayers.walletAddress, walletAddress)).for("update");
+      if (previous === undefined) return undefined;
+      await tx.update(cs2Autoplayers).set({ name, updatedAt: new Date() })
+        .where(eq(cs2Autoplayers.walletAddress, walletAddress));
+      return previous;
+    });
   },
 
   async setEnabled(walletAddress: string, enabled: boolean) {
