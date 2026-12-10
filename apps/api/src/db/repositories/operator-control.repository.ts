@@ -13,6 +13,16 @@ export interface OperatorSeriesState {
 }
 
 export const operatorControlRepository = {
+  async findTournamentStream(gridTournamentId: string) {
+    const [row] = await db.select({ streamUrl: cs2Competitions.streamUrl }).from(cs2Competitions)
+      .where(eq(cs2Competitions.gridTournamentId, gridTournamentId));
+    return row;
+  },
+
+  async setTournamentStream(gridTournamentId: string, streamUrl: string | null) {
+    await db.update(cs2Competitions).set({ streamUrl, updatedAt: new Date() })
+      .where(eq(cs2Competitions.gridTournamentId, gridTournamentId));
+  },
   async readRuntimeState(): Promise<{
     runningSeriesIds: string[];
     unfinishedArenaCount: number;

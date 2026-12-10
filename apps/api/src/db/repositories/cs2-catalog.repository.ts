@@ -80,6 +80,7 @@ async function resolveTournamentIds(tournamentIds?: readonly string[]): Promise<
 type InternalCatalogSeries = Omit<AdminCatalogSeries, "streamUrl"> & {
   mapNames: string[];
   streamUrl: string | null;
+  eventStreamUrl: string | null;
 };
 
 async function readSupportedSeries(
@@ -96,6 +97,7 @@ async function readSupportedSeries(
       lifecycle: series.catalogLifecycle,
       mapNames: series.mapNames,
       streamUrl: series.streamUrl,
+      eventStreamUrl: cs2Competitions.streamUrl,
       status: series.status,
       priority: series.priority,
       skipRequested: series.skipRequested,
@@ -175,6 +177,7 @@ async function readSupportedSeries(
     lifecycle: catalogLifecycleOnRead(row.lifecycle, row.scheduledStartTime.toISOString(), now, row.id === options.runningSeriesId),
     mapNames: row.mapNames ?? [],
     streamUrl: row.streamUrl,
+    eventStreamUrl: row.eventStreamUrl,
     status: row.status,
     priority: row.priority,
     skipRequested: row.skipRequested,
@@ -292,6 +295,7 @@ export const cs2CatalogRepository = {
     return rows.map(({
       mapNames: _mapNames,
       streamUrl: _streamUrl,
+      eventStreamUrl: _eventStreamUrl,
       gridSeriesId: _gridSeriesId,
       status: _status,
       priority: _priority,
@@ -304,7 +308,7 @@ export const cs2CatalogRepository = {
     const rows = await readSupportedSeries(await resolveTournamentIds(options.tournamentIds), {
       runningSeriesId: options.runningSeriesId,
     });
-    return rows.map(({ mapNames: _mapNames, streamUrl, ...catalogSeries }) => ({
+    return rows.map(({ mapNames: _mapNames, streamUrl, eventStreamUrl: _eventStreamUrl, ...catalogSeries }) => ({
       ...catalogSeries,
       ...(streamUrl !== null ? { streamUrl } : {}),
     }));
@@ -318,6 +322,7 @@ export const cs2CatalogRepository = {
     const {
       mapNames: _mapNames,
       streamUrl: _streamUrl,
+      eventStreamUrl: _eventStreamUrl,
       gridSeriesId: _gridSeriesId,
       status: _status,
       priority: _priority,
@@ -334,6 +339,7 @@ export const cs2CatalogRepository = {
     if (catalogSeries === undefined) return undefined;
     const {
       streamUrl,
+      eventStreamUrl,
       gridSeriesId: _gridSeriesId,
       status: _status,
       priority: _priority,
@@ -401,7 +407,8 @@ export const cs2CatalogRepository = {
       };
     }
 
-    return { ...catalogDetail, maps, ...(streamUrl !== null ? { streamUrl } : {}) };
+    const effectiveStreamUrl = streamUrl ?? eventStreamUrl;
+    return { ...catalogDetail, maps, ...(effectiveStreamUrl !== null ? { streamUrl: effectiveStreamUrl } : {}) };
   },
 
   async synchronizeSeries(input: Cs2CatalogSeriesInput): Promise<{ seriesId: Uuid; participantCount: number }> {

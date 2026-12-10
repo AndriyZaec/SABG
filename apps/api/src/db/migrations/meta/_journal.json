@@ -267,6 +267,13 @@
       "when": 1796926960178,
       "tag": "0037_cs2_autoplayer_name",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796927114146,
+      "tag": "0038_cs2_event_stream",
+      "breakpoints": true
     }
   ]
 }

@@ -34,6 +34,7 @@ const MutationSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("autoplayers.withdraw.retry"), walletAddress: WalletSchema, quoteId: z.string().uuid() }),
   z.object({ type: z.literal("series.priority.set"), gridSeriesId: GridIdSchema, priority: z.boolean() }),
   z.object({ type: z.literal("series.stream.set"), gridSeriesId: GridIdSchema, streamUrl: z.string().max(500).nullable() }),
+  z.object({ type: z.literal("tournament.stream.set"), gridTournamentId: GridIdSchema, streamUrl: z.string().max(500).nullable() }),
   z.object({ type: z.literal("series.skip.request"), gridSeriesId: GridIdSchema }),
   z.object({ type: z.literal("tournament.publish"), gridTournamentId: GridIdSchema, gridSeriesId: GridIdSchema }),
   z.object({ type: z.literal("leaderboard.scope.create"), name: ScopeNameSchema }),

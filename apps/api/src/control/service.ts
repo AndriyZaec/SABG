@@ -139,6 +139,7 @@ const targetIdFor = (command: AdminMutationCommand): string | undefined => {
       return command.walletAddress;
     case "autoplayers.create":
       return undefined;
+    case "tournament.stream.set":
     case "tournament.publish":
       return command.gridTournamentId;
     case "series.priority.set":
@@ -242,7 +243,9 @@ export class OperatorControlService {
       this.deps.getActiveTournamentId(),
       this.deps.listCatalog(this.deps.getRunningSeriesId()),
     ]);
-    return { ...(activeTournamentId !== undefined ? { activeTournamentId } : {}), series };
+    const eventStreamUrl = activeTournamentId === undefined ? undefined
+      : (await operatorControlRepository.findTournamentStream(activeTournamentId))?.streamUrl;
+    return { ...(activeTournamentId !== undefined ? { activeTournamentId } : {}), ...(eventStreamUrl != null ? { eventStreamUrl } : {}), series };
   }
 
   async autoplayers() {
@@ -484,6 +487,17 @@ export class OperatorControlService {
         if (current?.status !== "active") return this.refused("Series is not active");
         await this.deps.setSeriesPriority(command.gridSeriesId, command.priority);
         return { result: { status: "succeeded" }, details: { before: current.priority, after: command.priority } };
+      }
+      case "tournament.stream.set": {
+        const current = await operatorControlRepository.findTournamentStream(command.gridTournamentId);
+        if (current === undefined) return this.refused("Event not found");
+        let streamUrl: string | null = null;
+        if (command.streamUrl !== null) {
+          try { streamUrl = normalizeCs2StreamUrl(command.streamUrl).url; }
+          catch { return this.refused("Stream URL is invalid"); }
+        }
+        await operatorControlRepository.setTournamentStream(command.gridTournamentId, streamUrl);
+        return { result: { status: "succeeded" }, details: { before: current.streamUrl, after: streamUrl } };
       }
       case "series.stream.set": {
         const current = await this.deps.findSeries(command.gridSeriesId);

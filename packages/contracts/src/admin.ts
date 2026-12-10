@@ -24,6 +24,7 @@ export interface AdminCatalogSeries extends Cs2SeriesSummary {
 
 export interface AdminCatalogResponse {
   activeTournamentId?: string;
+  eventStreamUrl?: string;
   series: AdminCatalogSeries[];
 }
 
@@ -45,6 +46,7 @@ export type AdminMutationCommand =
   | { type: "autoplayers.withdraw.retry"; walletAddress: string; quoteId: Uuid }
   | { type: "series.priority.set"; gridSeriesId: string; priority: boolean }
   | { type: "series.stream.set"; gridSeriesId: string; streamUrl: string | null }
+  | { type: "tournament.stream.set"; gridTournamentId: string; streamUrl: string | null }
   | { type: "series.skip.request"; gridSeriesId: string }
   | { type: "tournament.publish"; gridTournamentId: string; gridSeriesId: string }
   | { type: "leaderboard.scope.create"; name: string }

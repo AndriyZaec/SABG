@@ -93,6 +93,7 @@ export const cs2Competitions = pgTable("cs2_competition", {
   name: text("name").notNull(),
   shortName: text("short_name"),
   logoUrl: text("logo_url"),
+  streamUrl: text("stream_url"),
   ...timestamps,
 }, (t) => [
   uniqueIndex("cs2_competition_grid_tournament_id_idx").on(t.gridTournamentId),
