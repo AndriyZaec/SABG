@@ -22,6 +22,11 @@ export const userRepository = {
     return userRowToEntity(row);
   },
 
+  async updateUsername(id: string, username: string): Promise<User | undefined> {
+    const [row] = await db.update(users).set({ username, updatedAt: new Date() }).where(eq(users.id, id)).returning();
+    return row ? userRowToEntity(row) : undefined;
+  },
+
   async findById(id: string): Promise<User | undefined> {
     const [row] = await db.select().from(users).where(eq(users.id, id));
     return row ? userRowToEntity(row) : undefined;
