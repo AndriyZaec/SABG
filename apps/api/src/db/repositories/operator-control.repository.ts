@@ -1,7 +1,7 @@
-import type { SeriesStatus } from "@arena/contracts";
+import type { AdminOverviewStats, SeriesStatus } from "@arena/contracts";
 import { and, count, eq, sql } from "drizzle-orm";
 import { db } from "../client.js";
-import { arenas, cs2Competitions, entryPasses, matches, series, settings } from "../schema.js";
+import { arenaResults, arenas, cs2Competitions, cs2OpponentEntries, entryPasses, matches, series, settings } from "../schema.js";
 import { CS2_ACTIVE_TOURNAMENT_SETTING } from "./settings.repository.js";
 
 export interface OperatorSeriesState {
@@ -13,6 +13,39 @@ export interface OperatorSeriesState {
 }
 
 export const operatorControlRepository = {
+  async readOverviewStats(): Promise<AdminOverviewStats> {
+    const [stats] = await db.execute<AdminOverviewStats>(sql`
+      with played as (
+        select ${arenaResults.arenaId} as arena_id, ${arenaResults.competitionId} as competition_id,
+               ${arenaResults.userId} as user_id
+        from ${arenaResults}
+        join ${arenas} on ${arenas.id} = ${arenaResults.arenaId}
+        where ${arenas.status} = 'finished'
+      ), human_participation as (
+        select played.user_id, count(distinct played.arena_id) as games
+        from played
+        where not exists (
+          select 1 from ${cs2OpponentEntries}
+          where ${cs2OpponentEntries.arenaId} = played.arena_id and ${cs2OpponentEntries.userId} = played.user_id
+        )
+        group by played.user_id
+      )
+      select
+        (select count(distinct competition_id)::int from played) as "eventsPlayed",
+        (select count(*)::int from ${series} where ${series.status} = 'decided') as "completedSeries",
+        (select count(distinct arena_id)::int from played) as "playedArenas",
+        count(*)::int as "humanPlayers",
+        (count(*) filter (where games >= 2))::int as "repeatPlayers",
+        (select coalesce(sum(${entryPasses.amountLamports}), 0)::text from ${entryPasses}
+          join ${arenas} on ${arenas.id} = ${entryPasses.arenaId}
+          join ${matches} on ${matches.id} = ${arenas.matchId}
+          where ${matches.discipline} = 'cs2' and ${arenas.onchainArenaId} is not null) as "entryVolumeLamports"
+      from human_participation
+    `);
+    if (stats === undefined) throw new Error("Overview stats aggregation returned no row");
+    return stats;
+  },
+
   async findTournamentStream(gridTournamentId: string) {
     const [row] = await db.select({ streamUrl: cs2Competitions.streamUrl }).from(cs2Competitions)
       .where(eq(cs2Competitions.gridTournamentId, gridTournamentId));

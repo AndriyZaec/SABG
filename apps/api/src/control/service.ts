@@ -238,6 +238,10 @@ export class OperatorControlService {
     };
   }
 
+  overviewStats() {
+    return operatorControlRepository.readOverviewStats();
+  }
+
   async catalog(): Promise<AdminCatalogResponse> {
     const [activeTournamentId, series] = await Promise.all([
       this.deps.getActiveTournamentId(),

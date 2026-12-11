@@ -28,6 +28,16 @@ export interface AdminCatalogResponse {
   series: AdminCatalogSeries[];
 }
 
+export type AdminOverviewStats = {
+  eventsPlayed: number;
+  completedSeries: number;
+  playedArenas: number;
+  humanPlayers: number;
+  repeatPlayers: number;
+  /** Gross recorded SOL entries on on-chain CS2 arenas, including refunds and Autoplayers. */
+  entryVolumeLamports: string;
+};
+
 export const MAX_AUTOPLAYERS_PER_ARENA = 20;
 
 export type AutoplayerPolicy =

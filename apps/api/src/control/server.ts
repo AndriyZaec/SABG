@@ -104,6 +104,9 @@ export function createOperatorControlServer(options: {
   app.get("/status", async (_request, response) => {
     response.json(await options.service.status());
   });
+  app.get("/overview-stats", async (_request, response) => {
+    response.json(await options.service.overviewStats());
+  });
   app.get("/catalog", async (_request, response) => {
     response.json(await options.service.catalog());
   });
