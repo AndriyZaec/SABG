@@ -12,6 +12,8 @@ import type {
   RuntimeConfigResponse,
   SoccerMatch,
   SubmitEntryResponse,
+  UpdateNicknameRequest,
+  User,
   WalletNonceRequest,
   WalletNonceResponse,
   WalletSignInRequest,
@@ -111,6 +113,11 @@ export async function requestNonce(
     return { nonce, message, expiresAt };
   }
   return post<WalletNonceRequest, WalletNonceResponse>("/auth/nonce", req);
+}
+
+export function updateNickname(username: string, user: User): Promise<User> {
+  if (USE_MOCK) return Promise.resolve({ ...user, username });
+  return post<UpdateNicknameRequest, User>("/auth/nickname", { username }, true);
 }
 
 export async function walletSignIn(

@@ -1,8 +1,64 @@
 import { useEffect, useRef, useState } from "react";
-import type { AdminCatalogResponse, AdminCatalogSeries } from "@arena/contracts";
+import type { AdminCatalogResponse, AdminCatalogSeries, AdminOverviewStats } from "@arena/contracts";
 import type { AdminSessionResponse } from "../shared/session.js";
-import { AdminApiError, readControlCatalog, setAutopilot } from "./api.js";
+import { AdminApiError, readControlCatalog, readOverviewStats, setAutopilot } from "./api.js";
 import type { ControlStatusController } from "./useControlStatus.js";
+
+const integer = new Intl.NumberFormat("en-US");
+
+function formatEntryVolume(lamports: string): string {
+  const amount = BigInt(lamports);
+  const fraction = (amount % 1_000_000_000n).toString().padStart(9, "0").replace(/0+$/, "");
+  return `${integer.format(amount / 1_000_000_000n)}${fraction ? `.${fraction}` : ""}`;
+}
+
+function OverviewStats({ onSessionExpired }: { onSessionExpired: () => void }) {
+  const [request, setRequest] = useState(0);
+  const [state, setState] = useState<
+    { kind: "loading" } | { kind: "ready"; stats: AdminOverviewStats } | { kind: "error" }
+  >({ kind: "loading" });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void readOverviewStats(controller.signal).then((stats) => {
+      if (!controller.signal.aborted) setState({ kind: "ready", stats });
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      if (error instanceof AdminApiError && error.status === 401) onSessionExpired();
+      else setState({ kind: "error" });
+    });
+    return () => controller.abort();
+  }, [request, onSessionExpired]);
+
+  const metrics = state.kind === "ready" ? [
+    ["Events played", integer.format(state.stats.eventsPlayed)],
+    ["Series completed", integer.format(state.stats.completedSeries)],
+    ["Arenas played", integer.format(state.stats.playedArenas)],
+    ["Unique players", integer.format(state.stats.humanPlayers)],
+    ["Played 2+ arenas", integer.format(state.stats.repeatPlayers)],
+    ["Entry volume (SOL)", formatEntryVolume(state.stats.entryVolumeLamports)],
+  ] : [];
+
+  return (
+    <section className="overview-stats" aria-labelledby="overview-stats-title">
+      <div className="overview-stats__heading">
+        <div><h2 id="overview-stats-title">All-time CS2 activity</h2><p>Across all events</p></div>
+        <button className="secondary-action" type="button" disabled={state.kind === "loading"} onClick={() => {
+          setState({ kind: "loading" });
+          setRequest((current) => current + 1);
+        }}>{state.kind === "error" ? "Try again" : "Refresh stats"}</button>
+      </div>
+      {state.kind === "loading" && <p role="status">Loading statistics…</p>}
+      {state.kind === "error" && <p role="status">Could not load CS2 statistics.</p>}
+      {state.kind === "ready" && <>
+        <dl className="overview-stats__metrics">
+          {metrics.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+        </dl>
+        <p className="overview-stats__note">Player counts exclude Autoplayers. Entry volume is the gross total of recorded on-chain CS2 entries, including refunded entries and Autoplayers.</p>
+      </>}
+    </section>
+  );
+}
 
 function teamName(series: AdminCatalogSeries, index: 0 | 1): string {
   const participant = series.participants[index];
@@ -196,6 +252,8 @@ export function OverviewPage({ session, onSessionExpired, control }: {
           </ul>
         </section>
       </div>
+
+      <OverviewStats onSessionExpired={onSessionExpired} />
 
       {confirmation !== undefined && (
         <AutopilotConfirmation

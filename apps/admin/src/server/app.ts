@@ -139,6 +139,13 @@ export function createAdminApp(options: {
     }
     sendControlResponse(response, await options.control.status());
   });
+  app.get("/api/control/overview-stats", async (request, response) => {
+    if (authenticatedSession(request, options.config) === undefined) {
+      response.status(401).json({ error: "unauthorized", message: "Operator session required" });
+      return;
+    }
+    sendControlResponse(response, await options.control.overviewStats());
+  });
   app.get("/api/control/catalog", async (request, response) => {
     if (authenticatedSession(request, options.config) === undefined) {
       response.status(401).json({ error: "unauthorized", message: "Operator session required" });

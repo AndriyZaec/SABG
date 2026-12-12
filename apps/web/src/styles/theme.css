@@ -1055,6 +1055,25 @@ button.nb-footer__link {
 }
 .nb-menu__item:last-child { border-bottom: none; }
 .nb-menu__item:hover { background: var(--yellow); }
+.nb-nickname {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  width: min(270px, calc(100vw - 32px));
+  border-bottom: 2px solid var(--ink);
+  font-family: var(--font-mono);
+}
+.nb-nickname label { font-weight: 700; }
+.nb-nickname input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 2px solid var(--ink);
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+}
+.nb-nickname__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
 /* ---- Solana wallet-adapter button, brutalised ---- */
 .wallet-adapter-button {

@@ -5,16 +5,31 @@ import { useAuth } from "./AuthContext.js";
 
 /** Wallet connect + an account dropdown for the app session (sign-in / retry / out). */
 export function SignInPanel() {
-  const { connected, user, status, signIn, signOut } = useAuth();
+  const { connected, user, status, signIn, signOut, saveNickname } = useAuth();
   const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string>();
   const ref = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const nickname = draft?.trim().normalize("NFC") ?? "";
+
+  useEffect(() => {
+    setOpen(false);
+    setDraft(undefined);
+    setSaveError(undefined);
+  }, [connected, user?.id]);
 
   useEffect(() => {
     if (!open) return;
     const onDoc = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
-    const onEsc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      trigger.current?.focus();
+    };
     document.addEventListener("mousedown", onDoc);
     document.addEventListener("keydown", onEsc);
     return () => {
@@ -36,11 +51,12 @@ export function SignInPanel() {
       {connected && (
         <div className="nb-menu" ref={ref}>
           <button
+            ref={trigger}
             type="button"
             className={`nb-btn ${user ? "nb-btn--survive" : "nb-btn--plain"} nb-menu__trigger`}
             aria-label={user ? `Account: ${user.username}` : "Account"}
             title={user ? `Account: ${user.username}` : "Account"}
-            aria-haspopup="menu"
+            aria-controls={open ? "account-options" : undefined}
             aria-expanded={open}
             onClick={() => setOpen((o) => !o)}
           >
@@ -53,11 +69,10 @@ export function SignInPanel() {
           </button>
 
           {open && (
-            <div className="nb-menu__panel" role="menu">
+            <div className="nb-menu__panel" id="account-options">
               {!user && (
                 <button
                   type="button"
-                  role="menuitem"
                   className="nb-menu__item"
                   onClick={() => {
                     setOpen(false);
@@ -67,10 +82,47 @@ export function SignInPanel() {
                   {status === "error" ? "Retry sign-in" : "Sign in"}
                 </button>
               )}
+              {user && draft === undefined && (
+                <button type="button" className="nb-menu__item" onClick={() => { setDraft(user.username); setSaveError(undefined); }}>
+                  Edit nickname
+                </button>
+              )}
+              {user && draft !== undefined && (
+                <form className="nb-nickname" onSubmit={async (event) => {
+                  event.preventDefault();
+                  if (saving || nickname === user.username) return;
+                  if (!/^[\p{L}\p{N}_-]{3,20}$/u.test(nickname)) {
+                    setSaveError("Use 3–20 letters, numbers, underscores, or hyphens.");
+                    return;
+                  }
+                  setSaving(true);
+                  setSaveError(undefined);
+                  try {
+                    await saveNickname(nickname);
+                    setDraft(undefined);
+                    setOpen(false);
+                    trigger.current?.focus();
+                  } catch {
+                    setSaveError("Couldn't save your nickname. Try again.");
+                  } finally {
+                    setSaving(false);
+                  }
+                }}>
+                  <label htmlFor="account-nickname">Nickname</label>
+                  <input id="account-nickname" autoFocus value={draft} disabled={saving} autoComplete="off"
+                    aria-describedby="account-nickname-hint" aria-invalid={saveError ? true : undefined}
+                    onChange={(event) => { setDraft(event.target.value); setSaveError(undefined); }} />
+                  <small id="account-nickname-hint">Shown to other players. Use 3–20 letters, numbers, underscores, or hyphens.</small>
+                  {saveError && <small role="alert">{saveError}</small>}
+                  <div className="nb-nickname__actions">
+                    <button type="button" className="nb-btn nb-btn--plain" disabled={saving} onClick={() => { setDraft(undefined); setSaveError(undefined); setOpen(false); trigger.current?.focus(); }}>Cancel</button>
+                    <button type="submit" className="nb-btn nb-btn--survive" disabled={saving || nickname === user.username}>{saving ? "Saving…" : "Save"}</button>
+                  </div>
+                </form>
+              )}
               {user && (
                 <button
                   type="button"
-                  role="menuitem"
                   className="nb-menu__item"
                   onClick={() => {
                     setOpen(false);

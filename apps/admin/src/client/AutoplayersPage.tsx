@@ -5,27 +5,38 @@ import type { AdminSessionResponse } from "../shared/session.js";
 import { AdminApiError, mutateControl, readAutoplayers } from "./api.js";
 import { AutoplayerWithdrawalDialog } from "./AutoplayerWithdrawalDialog.js";
 
-const amount = new Intl.NumberFormat("en-US");
 const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
 const sol = new Intl.NumberFormat("en-US", { maximumFractionDigits: 9 });
 
-function StatsRow({ wallet, stats, enabled, balanceLamports, toggle, withdraw, busy }: {
+function StatsRow({ wallet, name, stats, enabled, balanceLamports, toggle, withdraw, rename, busy }: {
   wallet?: string; stats?: AutoplayerStats; enabled?: boolean; toggle?: () => void; withdraw?: () => void; busy?: boolean;
+  name?: string | null; rename?: () => void;
   balanceLamports?: number | null;
 }) {
+  const [copyStatus, setCopyStatus] = useState("");
+  const shortWallet = wallet === undefined ? undefined : `${wallet.slice(0, 6)}…${wallet.slice(-4)}`;
   return (
     <tr>
-      <th scope="row">{wallet === undefined ? "Total" : <code title={wallet}>{wallet}</code>}</th>
+      <th scope="row">{wallet === undefined ? "Total" : <div className="autoplayer-identity">
+        <span>{name ?? "Unnamed Autoplayer"}</span>
+        <button className="autoplayer-address" type="button" title={wallet} aria-label={`Copy wallet address ${wallet}`}
+          onClick={async () => {
+            try { await navigator.clipboard.writeText(wallet); setCopyStatus("Copied"); }
+            catch { setCopyStatus(`Copy failed: ${wallet}`); }
+          }}><code>{shortWallet}</code> · Copy</button>
+        <span className="autoplayer-copy-status" role="status">{copyStatus}</span>
+      </div>}</th>
       <td>{enabled === undefined ? (wallet === undefined ? "—" : "Unmanaged") : enabled ? "Enabled" : "Disabled"}</td>
       <td>{balanceLamports == null ? "—" : sol.format(balanceLamports / 1_000_000_000)}</td>
       <td>{stats?.confirmedEntries ?? 0}</td>
       <td>{stats?.completed ?? 0}</td>
       <td>{stats?.wins ?? 0} / {stats?.ties ?? 0} / {stats?.losses ?? 0}</td>
       <td>{stats?.winRate == null ? "—" : percent.format(stats.winRate)}</td>
-      <td>{amount.format(BigInt(stats?.funds.netAfterRent ?? "0"))}</td>
+      <td>{sol.format(Number(stats?.funds.netAfterRent ?? "0") / 1_000_000_000)}</td>
       <td>{stats?.payoutPending ?? 0}</td>
       <td>{stats?.payoutBlocked ?? 0}</td>
-      <td>{toggle && <button type="button" className="secondary-action" disabled={busy} onClick={toggle}
+      <td>{rename && <button type="button" className="secondary-action" disabled={busy} onClick={rename}>Edit name</button>}
+        {toggle && <button type="button" className="secondary-action" disabled={busy} onClick={toggle}
         aria-label={`${enabled ? "Disable" : "Enable"} ${wallet}`}>{enabled ? "Disable" : "Enable"}</button>}
         {withdraw && <button type="button" className="secondary-action" onClick={withdraw}>Withdraw</button>}</td>
     </tr>
@@ -42,6 +53,7 @@ export function AutoplayersPage({ session, onSessionExpired }: { session: AdminS
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const [withdrawalWallet, setWithdrawalWallet] = useState<string>();
+  const [nameEditor, setNameEditor] = useState<{ walletAddress: string; value: string }>();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -69,7 +81,10 @@ export function AutoplayersPage({ session, onSessionExpired }: { session: AdminS
     try {
       const { result } = await mutateControl(session, command);
       if (result.status === "refused") setSaveError(result.reason);
-      else setRequest((current) => current + 1);
+      else {
+        if (command.type === "autoplayers.name.set") setNameEditor(undefined);
+        setRequest((current) => current + 1);
+      }
     } catch (err) {
       if (err instanceof AdminApiError && err.status === 401) onSessionExpired();
       else setSaveError("Could not update Autoplayers.");
@@ -88,8 +103,8 @@ export function AutoplayersPage({ session, onSessionExpired }: { session: AdminS
     : mode === "solo_fallback" ? "Adds one Autoplayer at lobby close if exactly one human has paid."
     : `Adds up to ${validCount ? countValue : "the limit"} at lobby close if at least one human has paid.`;
 
-  const wallets = new Map<string, { stats?: AutoplayerStats; enabled?: boolean; balanceLamports?: number | null }>();
-  for (const { walletAddress, enabled, balanceLamports } of data?.registry ?? []) wallets.set(walletAddress, { enabled, balanceLamports });
+  const wallets = new Map<string, { name?: string | null; stats?: AutoplayerStats; enabled?: boolean; balanceLamports?: number | null }>();
+  for (const { walletAddress, name, enabled, balanceLamports } of data?.registry ?? []) wallets.set(walletAddress, { name, enabled, balanceLamports });
   for (const { walletAddress, stats } of data?.players ?? []) wallets.set(walletAddress, { ...wallets.get(walletAddress), stats });
 
   return (
@@ -136,14 +151,25 @@ export function AutoplayersPage({ session, onSessionExpired }: { session: AdminS
         </form>
       )}
       {saveError !== undefined && <p className="status-alert" role="alert">{saveError}</p>}
+      {nameEditor !== undefined && <form className="autoplayer-settings autoplayer-name-editor" onSubmit={(event) => {
+        event.preventDefault();
+        if (!saving && !loading) void runCommand({ type: "autoplayers.name.set", walletAddress: nameEditor.walletAddress, name: nameEditor.value.trim() || null });
+      }}>
+        <label className="field">Internal name · {nameEditor.walletAddress.slice(0, 6)}…{nameEditor.walletAddress.slice(-4)}
+          <input autoFocus value={nameEditor.value} maxLength={40} disabled={saving}
+            placeholder="Leave blank to remove the name" onChange={(event) => setNameEditor({ ...nameEditor, value: event.target.value })} />
+        </label>
+        <button className="primary-action" type="submit" disabled={saving || loading}>Save name</button>
+        <button className="secondary-action" type="button" disabled={saving} onClick={() => setNameEditor(undefined)}>Cancel</button>
+      </form>}
       {data !== undefined && (
         <section className="catalog-table-section" aria-label="Performance">
           <div className="catalog-table-wrap" role="region" aria-label="Autoplayer performance table" tabIndex={0}>
             <table className="catalog-table autoplayer-table">
               <thead><tr>
-                <th scope="col">Wallet</th><th scope="col">Status</th><th scope="col">Balance (SOL)</th><th scope="col">Entries</th><th scope="col">Games</th>
+                <th scope="col">Autoplayer</th><th scope="col">Status</th><th scope="col">Balance (SOL)</th><th scope="col">Entries</th><th scope="col">Games</th>
                 <th scope="col">Wins / Ties / Losses</th><th scope="col">Win rate</th>
-                <th scope="col" title="Confirmed payouts and refunds minus entries, known fees and entry-pass rent">Match net (lamports)</th>
+                <th scope="col" title="Confirmed payouts and refunds minus entries, known fees and entry-pass rent">Match net (SOL)</th>
                 <th scope="col">Payouts pending</th><th scope="col">Payouts blocked</th>
                 <th scope="col">Actions</th>
               </tr></thead>
@@ -152,6 +178,7 @@ export function AutoplayersPage({ session, onSessionExpired }: { session: AdminS
                 {Array.from(wallets, ([walletAddress, row]) => <StatsRow key={walletAddress} wallet={walletAddress} {...row}
                   busy={loading || saving || (row.enabled === false && !data.canCreate)}
                   {...(row.enabled === undefined ? {} : {
+                    rename: () => { setSaveError(undefined); setNameEditor({ walletAddress, value: row.name ?? "" }); },
                     toggle: () => void runCommand({ type: "autoplayers.enabled.set", walletAddress, enabled: !row.enabled }),
                     ...(row.enabled ? {} : { withdraw: () => setWithdrawalWallet(walletAddress) }),
                   })} />)}

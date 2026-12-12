@@ -1,0 +1,1 @@
+ALTER TABLE "cs2_competition" ADD COLUMN "stream_url" text;

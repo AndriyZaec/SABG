@@ -78,6 +78,7 @@ export function CatalogPage({ session, onSessionExpired, control }: {
   const [mutating, setMutating] = useState(false);
   const [notice, setNotice] = useState<{ tone: "success" | "danger"; message: string }>();
   const [streamEditor, setStreamEditor] = useState<{ series: AdminCatalogSeries; value: string; error?: string }>();
+  const [eventStreamEditor, setEventStreamEditor] = useState<{ tournamentId: string; value: string; error?: string | undefined }>();
   const [skipSeries, setSkipSeries] = useState<AdminCatalogSeries>();
   const [lookupId, setLookupId] = useState("");
   const [lookupResult, setLookupResult] = useState<Cs2OperatorDiscoverySeries>();
@@ -129,6 +130,7 @@ export function CatalogPage({ session, onSessionExpired, control }: {
       } else {
         setNotice({ tone: "success", message: successMessage });
         setStreamEditor(undefined);
+        setEventStreamEditor(undefined);
         setSkipSeries(undefined);
       }
     } catch (error) {
@@ -209,9 +211,38 @@ export function CatalogPage({ session, onSessionExpired, control }: {
         </div>
         <div className="catalog-header-actions">
           <button className="secondary-action" type="button" onClick={() => setLookupOpen((open) => !open)}>{lookupOpen ? "Close lookup" : "Find exact Series"}</button>
+          {catalog.activeTournamentId !== undefined && <button className="secondary-action" type="button" disabled={stale || mutating}
+            onClick={() => { if (catalog.activeTournamentId !== undefined) setEventStreamEditor({ tournamentId: catalog.activeTournamentId, value: catalog.eventStreamUrl ?? "" }); }}>Event stream</button>}
           <button className="secondary-action" type="button" onClick={() => void refreshAll()} disabled={refreshing}>{refreshing ? "Refreshing" : "Refresh catalog"}</button>
         </div>
       </header>
+
+      {eventStreamEditor !== undefined && <section className="series-panel" aria-label="Default event stream">
+        <h2>Default event stream</h2>
+        <p>Applies to every series in this event unless it has its own stream.</p>
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          if (mutating || catalog.activeTournamentId !== eventStreamEditor.tournamentId) return;
+          try {
+            const value = eventStreamEditor.value.trim();
+            const streamUrl = value === "" ? null : normalizeCs2StreamUrl(value).url;
+            void runMutation({ type: "tournament.stream.set", gridTournamentId: eventStreamEditor.tournamentId, streamUrl },
+              streamUrl === null ? "Default event stream cleared." : "Default event stream saved.");
+          } catch (error) {
+            setEventStreamEditor({ ...eventStreamEditor, error: error instanceof Error ? error.message : "Stream URL is invalid." });
+          }
+        }}>
+          <label className="field">Twitch, Kick, or YouTube URL
+            <input autoFocus value={eventStreamEditor.value} placeholder="Leave blank to clear the default"
+              onChange={(event) => setEventStreamEditor({ ...eventStreamEditor, value: event.target.value, error: undefined })} />
+          </label>
+          {eventStreamEditor.error && <p className="field-error" role="alert">{eventStreamEditor.error}</p>}
+          <div className="catalog-header-actions">
+            <button className="secondary-action" type="button" onClick={() => setEventStreamEditor(undefined)}>Cancel</button>
+            <button className="primary-action" type="submit" disabled={stale || mutating || catalog.activeTournamentId !== eventStreamEditor.tournamentId}>Save default</button>
+          </div>
+        </form>
+      </section>}
 
       {(statusError || catalogError || stale) && (
         <div className="status-alert" role="alert">
@@ -250,14 +281,15 @@ export function CatalogPage({ session, onSessionExpired, control }: {
               <tbody>
                 {catalog.series.map((series) => {
                   let stream: ReturnType<typeof normalizeCs2StreamUrl> | undefined;
-                  try { if (series.streamUrl !== undefined) stream = normalizeCs2StreamUrl(series.streamUrl); } catch { /* Stored legacy values remain visible without an action link. */ }
+                  const effectiveStreamUrl = series.streamUrl ?? catalog.eventStreamUrl;
+                  try { if (effectiveStreamUrl !== undefined) stream = normalizeCs2StreamUrl(effectiveStreamUrl); } catch { /* Ignore unsupported stored URLs. */ }
                   const mutable = series.status === "active" && !stale && !mutating;
                   return (
                     <tr key={series.gridSeriesId}>
                       <td><strong>{teamName(series, 0)} vs {teamName(series, 1)}</strong><span>{series.competition.shortName ?? series.competition.name} · BO{series.format}</span><small>GRID {series.gridSeriesId}</small></td>
                       <td><strong>{formatStartTime(series.scheduledStartTime)}</strong><span className="text-capitalize">{series.lifecycle}</span></td>
                       <td><span className={`catalog-status catalog-status--${series.status}`}>{series.arena}</span>{series.priority && <small className="priority-marker">Priority on</small>}{series.skipRequested && <small>Skip requested</small>}</td>
-                      <td>{stream === undefined ? <span className="muted-value">Not set</span> : <><span className="provider-label">{stream.provider}</span><code className="stream-url">{stream.url}</code><a href={stream.url} target="_blank" rel="noreferrer">Open stream</a></>}</td>
+                      <td>{stream === undefined ? <span className="muted-value">Not set</span> : <><span className="provider-label">{stream.provider}{series.streamUrl === undefined ? " · Event default" : " · Series override"}</span><code className="stream-url">{stream.url}</code><a href={stream.url} target="_blank" rel="noreferrer">Open stream</a></>}</td>
                       <td>
                         <div className="row-actions">
                           <button type="button" disabled={!mutable} aria-pressed={series.priority} className={series.priority ? "is-active" : ""} onClick={() => void runMutation({ type: "series.priority.set", gridSeriesId: series.gridSeriesId, priority: !series.priority }, `Priority ${series.priority ? "removed" : "enabled"}.`)}>Priority {series.priority ? "on" : "off"}</button>
@@ -282,7 +314,7 @@ export function CatalogPage({ session, onSessionExpired, control }: {
             {streamEditor.error && <span className="field-error" role="alert">{streamEditor.error}</span>}
             <div className="stream-editor__actions">
               <button className="secondary-action" type="button" onClick={() => setStreamEditor(undefined)}>Cancel</button>
-              {streamEditor.series.streamUrl !== undefined && <button className="danger-action" type="button" disabled={stale} onClick={() => void runMutation({ type: "series.stream.set", gridSeriesId: streamEditor.series.gridSeriesId, streamUrl: null }, "Stream cleared.")}>Clear stream</button>}
+              {streamEditor.series.streamUrl !== undefined && <button className="danger-action" type="button" disabled={stale} onClick={() => void runMutation({ type: "series.stream.set", gridSeriesId: streamEditor.series.gridSeriesId, streamUrl: null }, "Series override cleared.")}>Clear override</button>}
               <button className="primary-action" type="submit" disabled={stale || streamEditor.value.trim().length === 0}>Save stream</button>
             </div>
           </form>
