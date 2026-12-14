@@ -28,9 +28,23 @@ query GetLiveCsSeriesState {
     mapScores: games(filter: { started: true }) {
       sequenceNumber
       finished
+      clock {
+        ticking
+        currentSeconds
+      }
       teams {
         id
+        name
         score
+        deaths
+        weaponKills {
+          weaponName
+          count
+        }
+        players {
+          id
+          kills
+        }
       }
     }
     games(filter: { started: true, finished: false }) {

@@ -320,7 +320,7 @@ describe("Cs2ArenaRuntime — elimination wiring", () => {
   });
 
   it("finishes the arena once exactly one player remains active", () => {
-    const { runtime, bus, broadcasts, personal, finished } = buildRuntime([PLAYER_YES, PLAYER_NO], fakeProvider());
+    const { runtime, bus, broadcasts, personal, finished, results } = buildRuntime([PLAYER_YES, PLAYER_NO], fakeProvider());
     runtime.openRoundOne("t0");
     const round1 = runtime.currentRound!;
     runtime.submitAnswer(PLAYER_YES, round1.id, "yes");
@@ -334,6 +334,10 @@ describe("Cs2ArenaRuntime — elimination wiring", () => {
     const finishMsg = broadcasts.find((m) => m.type === "arena.finished");
     expect(finishMsg).toMatchObject({ type: "arena.finished", winners: [PLAYER_YES] });
     expect(finished).toEqual([[PLAYER_YES]]);
+    expect(results).toEqual([[
+      { userId: PLAYER_YES, score: 1, rank: 1, won: true, roundsPlayed: 1 },
+      { userId: PLAYER_NO, score: 0, rank: 2, won: false, roundsPlayed: 1 },
+    ]]);
     expect(runtime.finalWinners()).toEqual([PLAYER_YES]);
     expect(runtime.statusFor(PLAYER_YES)).toBe("winner");
     expect(runtime.statusFor(PLAYER_NO)).toBe("eliminated");

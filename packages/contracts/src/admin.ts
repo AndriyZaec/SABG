@@ -24,8 +24,19 @@ export interface AdminCatalogSeries extends Cs2SeriesSummary {
 
 export interface AdminCatalogResponse {
   activeTournamentId?: string;
+  eventStreamUrl?: string;
   series: AdminCatalogSeries[];
 }
+
+export type AdminOverviewStats = {
+  eventsPlayed: number;
+  completedSeries: number;
+  playedArenas: number;
+  humanPlayers: number;
+  repeatPlayers: number;
+  /** Gross recorded SOL entries on on-chain CS2 arenas, including refunds and Autoplayers. */
+  entryVolumeLamports: string;
+};
 
 export const MAX_AUTOPLAYERS_PER_ARENA = 20;
 
@@ -39,11 +50,13 @@ export type AdminMutationCommand =
   | { type: "autoplayers.count.set"; count: number }
   | { type: "autoplayers.policy.set"; policy: AutoplayerPolicy }
   | { type: "autoplayers.create" }
+  | { type: "autoplayers.name.set"; walletAddress: string; name: string | null }
   | { type: "autoplayers.enabled.set"; walletAddress: string; enabled: boolean }
   | { type: "autoplayers.withdraw"; walletAddress: string; quoteId: Uuid; treasuryAddress: string; lamports: number; feeLamports: number }
   | { type: "autoplayers.withdraw.retry"; walletAddress: string; quoteId: Uuid }
   | { type: "series.priority.set"; gridSeriesId: string; priority: boolean }
   | { type: "series.stream.set"; gridSeriesId: string; streamUrl: string | null }
+  | { type: "tournament.stream.set"; gridTournamentId: string; streamUrl: string | null }
   | { type: "series.skip.request"; gridSeriesId: string }
   | { type: "tournament.publish"; gridTournamentId: string; gridSeriesId: string }
   | { type: "leaderboard.scope.create"; name: string }
@@ -216,7 +229,7 @@ export interface AutoplayerStats {
 export interface AdminAutoplayersResponse {
   policy: AutoplayerPolicy;
   canCreate: boolean;
-  registry: { walletAddress: string; enabled: boolean; balanceLamports: number | null }[];
+  registry: { walletAddress: string; name: string | null; enabled: boolean; balanceLamports: number | null }[];
   totals: AutoplayerStats;
   players: { walletAddress: string; stats: AutoplayerStats }[];
 }

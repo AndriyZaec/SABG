@@ -132,12 +132,14 @@ const targetIdFor = (command: AdminMutationCommand): string | undefined => {
     case "autoplayers.count.set":
     case "autoplayers.policy.set":
       return CS2_AUTOPLAYERS_PER_ARENA_SETTING;
+    case "autoplayers.name.set":
     case "autoplayers.enabled.set":
     case "autoplayers.withdraw":
     case "autoplayers.withdraw.retry":
       return command.walletAddress;
     case "autoplayers.create":
       return undefined;
+    case "tournament.stream.set":
     case "tournament.publish":
       return command.gridTournamentId;
     case "series.priority.set":
@@ -236,12 +238,18 @@ export class OperatorControlService {
     };
   }
 
+  overviewStats() {
+    return operatorControlRepository.readOverviewStats();
+  }
+
   async catalog(): Promise<AdminCatalogResponse> {
     const [activeTournamentId, series] = await Promise.all([
       this.deps.getActiveTournamentId(),
       this.deps.listCatalog(this.deps.getRunningSeriesId()),
     ]);
-    return { ...(activeTournamentId !== undefined ? { activeTournamentId } : {}), series };
+    const eventStreamUrl = activeTournamentId === undefined ? undefined
+      : (await operatorControlRepository.findTournamentStream(activeTournamentId))?.streamUrl;
+    return { ...(activeTournamentId !== undefined ? { activeTournamentId } : {}), ...(eventStreamUrl != null ? { eventStreamUrl } : {}), series };
   }
 
   async autoplayers() {
@@ -444,6 +452,11 @@ export class OperatorControlService {
           key.fill(0);
         }
       }
+      case "autoplayers.name.set": {
+        const wallet = await autoplayerRepository.setName(command.walletAddress, command.name);
+        if (wallet === undefined) return this.refused("Autoplayer not found");
+        return { result: { status: "succeeded" }, details: { before: wallet.name, after: command.name } };
+      }
       case "autoplayers.enabled.set": {
         const wallet = await autoplayerRepository.find(command.walletAddress);
         if (wallet === undefined) return this.refused("Autoplayer not found");
@@ -478,6 +491,17 @@ export class OperatorControlService {
         if (current?.status !== "active") return this.refused("Series is not active");
         await this.deps.setSeriesPriority(command.gridSeriesId, command.priority);
         return { result: { status: "succeeded" }, details: { before: current.priority, after: command.priority } };
+      }
+      case "tournament.stream.set": {
+        const current = await operatorControlRepository.findTournamentStream(command.gridTournamentId);
+        if (current === undefined) return this.refused("Event not found");
+        let streamUrl: string | null = null;
+        if (command.streamUrl !== null) {
+          try { streamUrl = normalizeCs2StreamUrl(command.streamUrl).url; }
+          catch { return this.refused("Stream URL is invalid"); }
+        }
+        await operatorControlRepository.setTournamentStream(command.gridTournamentId, streamUrl);
+        return { result: { status: "succeeded" }, details: { before: current.streamUrl, after: streamUrl } };
       }
       case "series.stream.set": {
         const current = await this.deps.findSeries(command.gridSeriesId);

@@ -5,7 +5,7 @@ import type { MatchSignalBus } from "../ingestion/event-bus.js";
 import { sleep } from "../shared/sleep.js";
 import { nextBackoffMs } from "../grid/backoff.js";
 import { logger } from "../grid/logger.js";
-import { observeSnapshot } from "./snapshot.js";
+import { observeSnapshot, parseFinishedMapSnapshot } from "./snapshot.js";
 import { initialCs2TrackerState, trackCs2Poll, type Cs2TrackerState } from "./round-tracker.js";
 import { parseSeriesSnapshot, type Cs2SeriesSnapshot } from "./series-snapshot.js";
 import type { Cs2RawPollResult } from "./raw-recorder.js";
@@ -41,7 +41,10 @@ export async function handleCs2LivePoll(
   if (observation.kind === "invalid" || seriesSnapshot === undefined) return trackerState;
 
   const bus = target.currentBus();
-  const tracked = trackCs2Poll(trackerState, observation.kind === "live" ? observation.snapshot : undefined, now);
+  const finalSnapshot = observation.kind === "no_live_game" && trackerState.mapSequenceNumber !== undefined
+    ? parseFinishedMapSnapshot(raw, trackerState.mapSequenceNumber, teamIdentities)
+    : undefined;
+  const tracked = trackCs2Poll(trackerState, observation.kind === "live" ? observation.snapshot : undefined, now, finalSnapshot);
   if (bus !== undefined) {
     for (const signal of tracked.signals) bus.publish(signal);
   }
@@ -49,7 +52,9 @@ export async function handleCs2LivePoll(
 
   await target.poll(seriesSnapshot, now);
 
-  return tracked.state;
+  return observation.kind === "live" && observation.sequenceNumber !== undefined
+    ? { ...tracked.state, mapSequenceNumber: observation.sequenceNumber }
+    : tracked.state;
 }
 
 export class Cs2LivePoller {

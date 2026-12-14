@@ -5,6 +5,7 @@ import type { Cs2GameSnapshot, Cs2MatchSignal, IsoDateTime } from "@arena/contra
 import { deriveRoundNumber, isRoundLive } from "./snapshot.js";
 
 export interface Cs2TrackerState {
+  readonly mapSequenceNumber?: number;
   readonly lastSnapshot: Cs2GameSnapshot | undefined;
   readonly roundInProgress: number | undefined;
   /** Baseline is absent when polling began after the round lock. */
@@ -27,10 +28,23 @@ export function trackCs2Poll(
   state: Cs2TrackerState,
   snapshot: Cs2GameSnapshot | undefined,
   timestamp: IsoDateTime,
+  finishedMapSnapshot?: Cs2GameSnapshot,
 ): { state: Cs2TrackerState; signals: Cs2MatchSignal[] } {
   if (snapshot === undefined) {
     if (state.lastSnapshot === undefined) return { state, signals: [] };
-    return { state: initialCs2TrackerState(), signals: [{ kind: "cs2_match_end", timestamp }] };
+    const signals: Cs2MatchSignal[] = [];
+    const { lockedRound, lockSnapshot, roundInProgress } = state;
+    if (finishedMapSnapshot !== undefined && lockSnapshot !== undefined && lockedRound !== undefined
+      && lockedRound === roundInProgress && haveSameTeams(lockSnapshot, finishedMapSnapshot)
+      && deriveRoundNumber(lockSnapshot) === lockedRound && deriveRoundNumber(finishedMapSnapshot) === lockedRound + 1
+      && finishedMapSnapshot.teams.every((team) => {
+        const before = lockSnapshot.teams.find((candidate) => candidate.teamId === team.teamId)!;
+        return Number.isInteger(team.score) && (team.score === before.score || team.score === before.score + 1);
+      })) {
+      signals.push({ kind: "cs2_round_end", roundNumber: lockedRound, snapshot: finishedMapSnapshot, timestamp });
+    }
+    signals.push({ kind: "cs2_match_end", timestamp });
+    return { state: initialCs2TrackerState(), signals };
   }
 
   const signals: Cs2MatchSignal[] = [{ kind: "cs2_snapshot", snapshot, timestamp }];

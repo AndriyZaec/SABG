@@ -7,6 +7,7 @@ import type {
   AdminLeaderboardResponse,
   AdminMutationCommand,
   AdminMutationResult,
+  AdminOverviewStats,
   Cs2OperatorDiscoveryPayload,
   OperatorAuditPage,
 } from "@arena/contracts";
@@ -33,6 +34,7 @@ export interface AdminControlClient {
   autoplayers(): Promise<ControlResponse<AdminAutoplayersResponse>>;
   autoplayerWithdrawal(walletAddress: string, fresh: boolean): Promise<ControlResponse<AdminAutoplayerWithdrawal>>;
   status(): Promise<ControlResponse<AdminControlStatus>>;
+  overviewStats(): Promise<ControlResponse<AdminOverviewStats>>;
   catalog(): Promise<ControlResponse<AdminCatalogResponse>>;
   leaderboard(query?: string): Promise<ControlResponse<AdminLeaderboardResponse>>;
   discovery(): Promise<ControlResponse<Cs2OperatorDiscoveryPayload>>;
@@ -70,6 +72,7 @@ export function createLiveControlClient(options: {
 
   return {
     status: () => send("/status"),
+    overviewStats: () => send("/overview-stats"),
     autoplayers: () => send("/autoplayers"),
     autoplayerWithdrawal: (walletAddress, fresh) => send(`/autoplayers/${encodeURIComponent(walletAddress)}/withdrawal${fresh ? "?fresh=true" : ""}`),
     catalog: () => send("/catalog"),

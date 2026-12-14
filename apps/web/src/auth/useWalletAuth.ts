@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import bs58 from "bs58";
 import type { User } from "@arena/contracts";
-import { requestNonce, walletSignIn, setAuthToken } from "../api/client.js";
+import { getAuthToken, requestNonce, updateNickname, walletSignIn, setAuthToken } from "../api/client.js";
 
 type Status = "idle" | "signing" | "error";
 
@@ -15,6 +15,7 @@ export interface WalletAuth {
   error?: string;
   signIn: () => Promise<boolean>;
   signOut: () => void;
+  saveNickname: (username: string) => Promise<void>;
   /** Adopt a session issued elsewhere (the join flow returns a token on seat — one signature). */
   setSession: (token: string, user: User) => void;
 }
@@ -110,6 +111,16 @@ export function useWalletAuth(): WalletAuth {
     saveSession({ token: newToken, user: newUser, address: newUser.walletAddress });
   }, []);
 
+  const saveNickname = useCallback(async (username: string) => {
+    if (!user || !token || getAuthToken() !== token || !connected || publicKey?.toBase58() !== user.walletAddress) {
+      throw new Error("Sign in with your wallet and try again.");
+    }
+    const updated = await updateNickname(username, user);
+    if (getAuthToken() !== token) return;
+    setUser(updated);
+    saveSession({ token, user: updated, address: updated.walletAddress });
+  }, [connected, publicKey, token, user]);
+
   // No auto sign-in: identity comes from the join. Only drop a restored session that belongs to a
   // different wallet than the one now connected.
   useEffect(() => {
@@ -129,6 +140,7 @@ export function useWalletAuth(): WalletAuth {
     error,
     signIn,
     signOut,
+    saveNickname,
     setSession,
   };
 }

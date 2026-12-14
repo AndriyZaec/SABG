@@ -6,6 +6,7 @@ import type {
   AdminLeaderboardResponse,
   AdminMutationCommand,
   AdminMutationResult,
+  AdminOverviewStats,
   Cs2OperatorDiscoveryPayload,
   OperatorAuditPage,
 } from "@arena/contracts";
@@ -47,6 +48,12 @@ export async function readControlCatalog(): Promise<AdminCatalogResponse> {
   const response = await fetch("/api/control/catalog", { headers: { accept: "application/json" } });
   if (!response.ok) throw new AdminApiError("Series catalog is unavailable", response.status);
   return response.json() as Promise<AdminCatalogResponse>;
+}
+
+export async function readOverviewStats(signal: AbortSignal): Promise<AdminOverviewStats> {
+  const response = await fetch("/api/control/overview-stats", { headers: { accept: "application/json" }, signal });
+  if (!response.ok) throw new AdminApiError("CS2 statistics are unavailable", response.status);
+  return response.json() as Promise<AdminOverviewStats>;
 }
 
 export async function readLeaderboard(query?: string): Promise<AdminLeaderboardResponse> {

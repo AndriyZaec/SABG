@@ -20,6 +20,8 @@ import type {
   SubmitAnswerResponse,
   SubmitEntryRequest,
   SubmitEntryResponse,
+  UpdateNicknameRequest,
+  User,
   WalletNonceRequest,
   WalletNonceResponse,
   WalletSignInRequest,
@@ -130,6 +132,26 @@ export function createRestRouter(runtimeLookup: ArenaRuntimeLookup): RouterType 
       res.json({ token, user });
     },
   );
+
+  router.post<Record<string, never>, User | ApiError, UpdateNicknameRequest>("/auth/nickname", requireAuth, async (req, res) => {
+    const userId = (req as unknown as AuthedRequest).userId;
+    const username = typeof req.body?.username === "string" ? req.body.username.trim().normalize("NFC") : "";
+    if (!/^[\p{L}\p{N}_-]{3,20}$/u.test(username)) {
+      res.status(400).json({ error: "bad_request", message: "Use 3–20 letters, numbers, underscores, or hyphens." });
+      return;
+    }
+    if (/^fan_/i.test(username)) {
+      res.status(400).json({ error: "reserved_nickname", message: "Nicknames starting with fan_ are reserved." });
+      return;
+    }
+    const result = await userRepository.updateUsername(userId, username);
+    if (result.kind === "not_found") return notFound(res, "User not found");
+    if (result.kind === "taken") {
+      res.status(409).json({ error: "nickname_taken", message: "This nickname is already taken." });
+      return;
+    }
+    res.json(result.user);
+  });
 
   router.get<Record<string, never>, MatchListResponse>("/matches", async (_req, res) => {
     const matches = await matchRepository.list();

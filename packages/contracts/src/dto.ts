@@ -47,6 +47,11 @@ export interface WalletNonceResponse {
   expiresAt: IsoDateTime;
 }
 
+/** POST /auth/nickname — update the signed-in user's display name. */
+export interface UpdateNicknameRequest {
+  username: string;
+}
+
 /** POST /auth/wallet — sign-in with Solana. */
 export interface WalletSignInRequest {
   walletAddress: WalletAddress;

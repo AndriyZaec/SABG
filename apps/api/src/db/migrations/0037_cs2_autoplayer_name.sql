@@ -1,0 +1,1 @@
+ALTER TABLE "cs2_autoplayer" ADD COLUMN "name" text;

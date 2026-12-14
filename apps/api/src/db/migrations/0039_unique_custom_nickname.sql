@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "user_custom_nickname_idx" ON "user" USING btree (lower("username")) WHERE left(lower("user"."username"), 4) <> 'fan_';

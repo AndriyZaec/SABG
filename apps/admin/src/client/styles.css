@@ -116,6 +116,14 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--yellow); outlin
 .health--unhealthy { color: var(--danger); }
 .health--unhealthy i { background: var(--danger); }
 .overview-panels { display: grid; grid-template-columns: minmax(390px, 1.45fr) minmax(240px, 0.72fr) minmax(260px, 0.88fr); gap: 14px; margin-top: 22px; }
+.overview-stats { margin-top: 22px; padding: 22px; border: 1px solid var(--line); background: var(--panel); }
+.overview-stats__heading { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+.overview-stats__heading h2 { margin: 0; font-size: 1.2rem; }
+.overview-stats p { margin: 6px 0 0; color: var(--muted); font-size: 0.85rem; }
+.overview-stats__metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px 20px; margin: 16px 0 12px; }
+.overview-stats__metrics > div { padding-top: 10px; border-top: 1px solid var(--line); }
+.overview-stats__metrics dt { color: var(--muted); font-size: 0.8rem; }
+.overview-stats__metrics dd { margin: 4px 0 0; font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .control-panel, .series-panel { min-height: 246px; padding: 22px; border: 1px solid var(--line); background: var(--panel); }
 .series-panel--primary { border-top: 3px solid var(--green); }
 .control-panel { display: flex; flex-direction: column; border-top: 3px solid var(--blue); }
@@ -183,6 +191,11 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--yellow); outlin
 .autoplayer-table { font-variant-numeric: tabular-nums; }
 .autoplayer-table tbody th { text-transform: none; color: var(--ink); }
 .autoplayer-table td { white-space: nowrap; }
+.autoplayer-identity { display: grid; justify-items: start; gap: 4px; min-width: 10rem; overflow-wrap: anywhere; }
+.autoplayer-address { padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 0.75rem; }
+.autoplayer-address:hover { text-decoration: underline; }
+.autoplayer-copy-status:not(:empty) { font-size: 0.75rem; color: var(--muted); }
+.autoplayer-name-editor { margin-block: 12px; }
 .autoplayer-table-note { margin: 0; padding: 12px 15px; color: var(--muted); font-size: 0.75rem; border-top: 1px solid var(--line); }
 .autoplayer-settings { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
 .autoplayer-settings input { width: 100%; }

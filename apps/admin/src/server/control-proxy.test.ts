@@ -37,6 +37,7 @@ function mockControl() {
   return {
     status: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     catalog: vi.fn().mockResolvedValue({ status: 200, body: {} }),
+    overviewStats: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     leaderboard: vi.fn().mockResolvedValue({ status: 200, body: { scopes: [], competitions: [] } }),
     autoplayers: vi.fn().mockResolvedValue({ status: 200, body: { players: [] } }),
     autoplayerWithdrawal: vi.fn().mockResolvedValue({ status: 200, body: { status: "blocked", reason: "No balance" } }),

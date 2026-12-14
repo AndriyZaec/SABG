@@ -74,6 +74,42 @@ class FakeTarget implements Cs2LivePollerTarget {
 }
 
 describe("handleCs2LivePoll — ordering", () => {
+  it.each([
+    { name: "matching final stats", sequenceNumber: 1, score: 13, hasStats: true, settle: true },
+    { name: "another map", sequenceNumber: 2, score: 13, hasStats: true, settle: false },
+    { name: "a score-only frame", sequenceNumber: 1, score: 13, hasStats: false, settle: false },
+    { name: "a missing round", sequenceNumber: 1, score: 14, hasStats: true, settle: false },
+  ])("uses $name safely when GRID removes the live game", async ({ sequenceNumber, score, hasStats, settle }) => {
+    const target = new FakeTarget();
+    const received: MatchSignal[] = [];
+    target.busA.subscribe((signal) => received.push(signal));
+
+    const freeze = rawWithGame(liveTeams(12, 8), { ticking: false, currentSeconds: 18 });
+    const locked = rawWithGame(liveTeams(12, 8), { ticking: true, currentSeconds: 105 });
+    const freezeState = await handleCs2LivePoll(target, {
+      data: { seriesState: { ...freeze.data.seriesState, games: [{ ...freeze.data.seriesState.games[0], sequenceNumber: 1 }] } },
+    }, initialCs2TrackerState(), NOW);
+    const lockedState = await handleCs2LivePoll(target, {
+      data: { seriesState: { ...locked.data.seriesState, games: [{ ...locked.data.seriesState.games[0], sequenceNumber: 1 }] } },
+    }, freezeState, NOW);
+    expect(received).toContainEqual({ kind: "cs2_round_lock", roundNumber: 21, timestamp: NOW });
+    received.length = 0;
+
+    await handleCs2LivePoll(target, { data: { seriesState: {
+      ...locked.data.seriesState,
+      games: [],
+      mapScores: [{ sequenceNumber, finished: true, ...(hasStats
+        ? { teams: liveTeams(score, 8), clock: { ticking: false, currentSeconds: 0 } }
+        : { teams: liveTeams(score, 8).map(({ id, score }) => ({ id, score })) }) }],
+    } } }, lockedState, NOW);
+
+    const lifecycle = received.filter((signal) => signal.kind !== "cs2_snapshot");
+    expect(lifecycle).toMatchObject([
+      ...(settle ? [{ kind: "cs2_round_end", roundNumber: 21, snapshot: { teams: [{ score: 13 }, { score: 8 }] } }] : []),
+      { kind: "cs2_match_end" },
+    ]);
+  });
+
   it("reads currentBus() before calling target.poll() — publishes to the arena that was current before this poll's actions", async () => {
     const target = new FakeTarget();
     target.switchToArenaBAfterNextPoll = true;
