@@ -140,9 +140,17 @@ export function createRestRouter(runtimeLookup: ArenaRuntimeLookup): RouterType 
       res.status(400).json({ error: "bad_request", message: "Use 3–20 letters, numbers, underscores, or hyphens." });
       return;
     }
-    const user = await userRepository.updateUsername(userId, username);
-    if (!user) return notFound(res, "User not found");
-    res.json(user);
+    if (/^fan_/i.test(username)) {
+      res.status(400).json({ error: "reserved_nickname", message: "Nicknames starting with fan_ are reserved." });
+      return;
+    }
+    const result = await userRepository.updateUsername(userId, username);
+    if (result.kind === "not_found") return notFound(res, "User not found");
+    if (result.kind === "taken") {
+      res.status(409).json({ error: "nickname_taken", message: "This nickname is already taken." });
+      return;
+    }
+    res.json(result.user);
   });
 
   router.get<Record<string, never>, MatchListResponse>("/matches", async (_req, res) => {

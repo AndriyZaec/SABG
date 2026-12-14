@@ -71,6 +71,8 @@ export const users = pgTable("user", {
   ...timestamps,
 }, (t) => [
   uniqueIndex("user_wallet_address_idx").on(t.walletAddress),
+  uniqueIndex("user_custom_nickname_idx").on(sql`lower(${t.username})`)
+    .where(sql`left(lower(${t.username}), 4) <> 'fan_'`),
 ]);
 
 export const pushSubscriptions = pgTable("push_subscription", {

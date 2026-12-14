@@ -274,6 +274,13 @@
       "when": 1796927114146,
       "tag": "0038_cs2_event_stream",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797267851231,
+      "tag": "0039_unique_custom_nickname",
+      "breakpoints": true
     }
   ]
 }

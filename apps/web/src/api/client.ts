@@ -115,9 +115,23 @@ export async function requestNonce(
   return post<WalletNonceRequest, WalletNonceResponse>("/auth/nonce", req);
 }
 
-export function updateNickname(username: string, user: User): Promise<User> {
-  if (USE_MOCK) return Promise.resolve({ ...user, username });
-  return post<UpdateNicknameRequest, User>("/auth/nickname", { username }, true);
+export class NicknameTakenError extends Error {
+  constructor() {
+    super("This nickname is already taken.");
+  }
+}
+
+export async function updateNickname(username: string, user: User): Promise<User> {
+  if (USE_MOCK) return { ...user, username };
+  const response = await fetch("/api/auth/nickname", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(authToken ? { authorization: `Bearer ${authToken}` } : {}) },
+    body: JSON.stringify({ username } satisfies UpdateNicknameRequest),
+  });
+  await reportEventAccessFailure(response);
+  if (response.status === 409) throw new NicknameTakenError();
+  if (!response.ok) throw new Error(`Nickname update failed (${response.status})`);
+  return response.json() as Promise<User>;
 }
 
 export async function walletSignIn(

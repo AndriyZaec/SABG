@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import { NicknameTakenError } from "../api/client.js";
 import { useAuth } from "./AuthContext.js";
 
 /** Wallet connect + an account dropdown for the app session (sign-in / retry / out). */
@@ -95,6 +96,10 @@ export function SignInPanel() {
                     setSaveError("Use 3–20 letters, numbers, underscores, or hyphens.");
                     return;
                   }
+                  if (/^fan_/i.test(nickname)) {
+                    setSaveError("Nicknames starting with fan_ are reserved.");
+                    return;
+                  }
                   setSaving(true);
                   setSaveError(undefined);
                   try {
@@ -102,8 +107,8 @@ export function SignInPanel() {
                     setDraft(undefined);
                     setOpen(false);
                     trigger.current?.focus();
-                  } catch {
-                    setSaveError("Couldn't save your nickname. Try again.");
+                  } catch (error) {
+                    setSaveError(error instanceof NicknameTakenError ? error.message : "Couldn't save your nickname. Try again.");
                   } finally {
                     setSaving(false);
                   }
