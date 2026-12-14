@@ -511,7 +511,8 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
   }
 
   async function addPaidPass(arenaId: string) {
-    const user = await userRepository.upsertByWallet(`int-test-wallet-${randomUUID()}`, "skip-payer");
+    const suffix = randomUUID();
+    const user = await userRepository.upsertByWallet(`int-test-wallet-${suffix}`, `skip-payer-${suffix}`);
     userIds.push(user.id);
     await entryPassRepository.create({
       arenaId,
@@ -627,7 +628,7 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
       if (!canFund()) return;
       for (let i = 0; i < count; i++) {
         const walletAddress = `opponent-test-${randomUUID()}`;
-        const opponent = await userRepository.upsertByWallet(walletAddress, "Test opponent");
+        const opponent = await userRepository.upsertByWallet(walletAddress, walletAddress);
         opponents.push(opponent.id);
         userIds.push(opponent.id);
         const signature = `int-test-tx-${randomUUID()}`;
@@ -997,7 +998,8 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
 
     const users = [];
     for (const [i, player] of players.entries()) {
-      const user = await userRepository.upsertByWallet(`int-test-wallet-${randomUUID()}`, `crash-player-${i}`);
+      const suffix = randomUUID();
+      const user = await userRepository.upsertByWallet(`int-test-wallet-${suffix}`, `crash-player-${i}-${suffix}`);
       userIds.push(user.id);
       runtime!.join(user.id, user.username, at(-9));
       users.push({ ...user, ...player });
@@ -1143,7 +1145,8 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     matchIds.push(match.id);
     arenaIds.push(arena.id);
 
-    const user = await userRepository.upsertByWallet(`int-test-wallet-${randomUUID()}`, "restart-player");
+    const suffix = randomUUID();
+    const user = await userRepository.upsertByWallet(`int-test-wallet-${suffix}`, `restart-player-${suffix}`);
     userIds.push(user.id);
     firstRuntime!.join(user.id, user.username, at(-9));
     const originalRound = firstRuntime!.currentRound!;
@@ -1226,7 +1229,8 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     seriesIds.push(series.id);
     const matchTeamIds = await synchronizeTestTeams(series.id);
 
-    const follower = await userRepository.upsertByWallet(`int-test-wallet-${randomUUID()}`, "follower");
+    const suffix = randomUUID();
+    const follower = await userRepository.upsertByWallet(`int-test-wallet-${suffix}`, `follower-${suffix}`);
     userIds.push(follower.id);
     await cs2SeriesFollowRepository.follow(follower.id, series.id);
 
@@ -1255,7 +1259,8 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     seriesIds.push(series.id);
     const matchTeamIds = await synchronizeTestTeams(series.id);
 
-    const follower = await userRepository.upsertByWallet(`int-test-wallet-${randomUUID()}`, "follower");
+    const suffix = randomUUID();
+    const follower = await userRepository.upsertByWallet(`int-test-wallet-${suffix}`, `follower-${suffix}`);
     userIds.push(follower.id);
     await cs2SeriesFollowRepository.follow(follower.id, series.id);
 
@@ -1299,7 +1304,8 @@ describe.skipIf(!RUN)("Cs2SeriesOrchestrator (integration, requires DATABASE_URL
     seriesIds.push(series.id);
     const matchTeamIds = await synchronizeTestTeams(series.id);
 
-    const follower = await userRepository.upsertByWallet(`int-test-wallet-${randomUUID()}`, "follower");
+    const suffix = randomUUID();
+    const follower = await userRepository.upsertByWallet(`int-test-wallet-${suffix}`, `follower-${suffix}`);
     userIds.push(follower.id);
     await cs2SeriesFollowRepository.follow(follower.id, series.id);
     pushMocks.sendPushToUser.mockRejectedValue(new Error("push provider unreachable"));

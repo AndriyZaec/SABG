@@ -72,8 +72,9 @@ describe.skipIf(!RUN)("processPendingRefunds (integration, requires DATABASE_URL
 
     const passes = [];
     for (let i = 0; i < walletCount; i++) {
-      const wallet = `int-test-wallet-${randomUUID()}`;
-      const user = await userRepository.upsertByWallet(wallet, "player");
+      const suffix = randomUUID();
+      const wallet = `int-test-wallet-${suffix}`;
+      const user = await userRepository.upsertByWallet(wallet, `refund-player-${suffix}`);
       userIds.push(user.id);
       passes.push(
         await entryPassRepository.create({
@@ -142,7 +143,7 @@ describe.skipIf(!RUN)("processPendingRefunds (integration, requires DATABASE_URL
     const programId = Keypair.generate().publicKey;
     const player = Keypair.generate().publicKey;
     const { arena } = authority.deriveArenaPdas(programId, new anchor.BN(onchainArenaId));
-    const opponent = await userRepository.upsertByWallet(player.toBase58(), "Autoplayer");
+    const opponent = await userRepository.upsertByWallet(player.toBase58(), `refund-autoplayer-${randomUUID()}`);
     userIds.push(opponent.id);
     const pass = authority.deriveEntryPass(programId, arena, player);
     const decode = vi.fn().mockReturnValue({ arena, player, amountLamports: new anchor.BN(1_000), refunded: false });
